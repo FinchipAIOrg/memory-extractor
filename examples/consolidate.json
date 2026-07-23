@@ -1,0 +1,14 @@
+{
+  "mode": "consolidate",
+  "memories": [
+    {"id": "m_a1", "type": "preference", "text": "I think the user basically prefers TypeScript over plain JavaScript for any new service.", "salience": 0.78},
+    {"id": "m_a2", "type": "preference", "text": "The user prefers TypeScript over JavaScript for new services.", "salience": 0.74},
+    {"id": "m_a3", "type": "preference", "text": "Honestly, the user just always runs Prettier with a 100-character line width before committing, in order to keep diffs clean.", "salience": 0.71},
+    {"id": "m_b1", "type": "decision", "text": "The team decided to standardize on PostgreSQL 16 for all new services instead of MySQL.", "salience": 0.86},
+    {"id": "m_b2", "type": "decision", "text": "We are, to be honest, going with PostgreSQL 16 for new services.", "salience": 0.8},
+    {"id": "m_c1", "type": "constraint", "text": "Secrets must never be committed to the repository; everything goes through Vault.", "salience": 0.9},
+    {"id": "m_d1", "type": "identity", "text": "The user is a backend engineer on the payments team at Northwind, based in Berlin (CET).", "salience": 0.92},
+    {"id": "m_e1", "type": "fact", "text": "The staging API rate limit is 100 req/s per token.", "salience": 0.66},
+    {"id": "m_e2", "type": "fact", "text": "The staging API rate limit is 250 req/s per token for internal callers.", "salience": 0.66}
+  ]
+}

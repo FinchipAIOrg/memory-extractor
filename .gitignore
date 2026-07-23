@@ -1,0 +1,12 @@
+# Platform-upload artifacts & build tooling — NOT part of the runnable skill
+publish/
+gen_publish.py
+generate_publish.py
+build_publish.py
+gen_publish*.py
+*_publish.py
+# Python / OS cruft
+__pycache__/
+*.pyc
+.DS_Store
+.venv/

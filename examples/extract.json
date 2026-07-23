@@ -1,0 +1,23 @@
+{
+  "mode": "extract",
+  "now": "2026-03-14T09:00:00Z",
+  "existing_memories": [
+    {"id": "m_seed0001", "text": "I prefer TypeScript over JavaScript for new services.", "type": "preference"},
+    {"id": "m_seed0002", "text": "I always run Prettier before committing.", "type": "preference"},
+    {"id": "m_seed0003", "text": "The team runs CI on GitHub Actions.", "type": "fact"}
+  ],
+  "messages": [
+    {"role": "user", "content": "Hey! Good morning."},
+    {"role": "assistant", "content": "Morning. What are we working on today?"},
+    {"role": "user", "content": "I'm a backend engineer on the payments team at Northwind, based in Berlin (CET). I prefer TypeScript over plain JavaScript for any new service."},
+    {"role": "user", "content": "I always run Prettier with a 100-character line width before committing."},
+    {"role": "assistant", "content": "Got it, thanks."},
+    {"role": "user", "content": "We decided to standardize on PostgreSQL 16 for all new services instead of MySQL."},
+    {"role": "assistant", "content": "So we decided to standardize on PostgreSQL 16 for all new services instead of MySQL."},
+    {"role": "user", "content": "Secrets must never be committed to the repo; everything goes through Vault."},
+    {"role": "user", "content": "brb, grabbing coffee"},
+    {"role": "user", "content": "Can you check the CI config for me?"},
+    {"role": "user", "content": "I need to update the deployment runbook before Friday's release."},
+    {"role": "user", "content": "The staging API rate limit is 100 req/s per token."}
+  ]
+}

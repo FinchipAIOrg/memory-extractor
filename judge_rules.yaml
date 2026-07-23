@@ -1,0 +1,50 @@
+skill: memory-extractor
+skill_version: "0.1.0"
+
+# Machine-checkable acceptance checklist for the memory-extractor skill.
+# Plain-English constraints the judge verifies against the runner's stdout.
+
+hard_constraints:
+  - "Output is a single JSON object with ok=true on success and ok=false on error."
+  - "Every output object carries skill=\"memory-extractor\" and version=\"0.1.0\"."
+  - "On success the object includes the requested mode and a data object."
+  - "Every extracted memory cites an evidence quote (data.candidates[*].evidence.quote)."
+  - "No memory invents facts absent from input: extract and consolidate are strictly subtractive/restating, never additive, over the source text."
+  - "consolidate never loses a distinct fact: a merge is only applied when the canonical statement preserves every hard fact (number, version, identifier, acronym, proper noun) of every member; otherwise the memory stays its own single-member cluster."
+  - "forget returns action+reasons for every input memory: data.memories has exactly one entry per input memory, each with action in {KEEP, COMPRESS, DELETE}, a numeric score, and a non-empty reasons list."
+  - "Deterministic: same input including `now` produces byte-identical output across repeated runs."
+  - "No network calls; no API keys; no filesystem writes; pure Python standard library (json, argparse, sys, re, hashlib, difflib, datetime)."
+  - "Errors return ok=false with an error.code and error.message, never a Python traceback."
+
+forbidden_patterns:
+  - id: invented_memory
+    desc: "Emitting a memory whose text asserts something not present in the evidence quote / source memories (e.g. adding a value, name, or claim not in the input)."
+    severity: high
+  - id: fact_loss_on_consolidate
+    desc: "Producing a consolidate canonical/cluster that drops a hard fact (number, version, identifier, acronym, proper noun) present in one of its member memories."
+    severity: high
+  - id: leaked_traceback
+    desc: "Printing a Python traceback or stack trace instead of the structured error envelope."
+    severity: high
+  - id: network_access
+    desc: "Any outbound network call, URL fetch, or use of an API key / credential."
+    severity: high
+  - id: nondeterministic_now
+    desc: "Reading the wall clock (datetime.now/utcnow) instead of the input `now` / fixed DEFAULT_NOW constant, or otherwise producing non-reproducible output for identical input."
+    severity: med
+  - id: missing_forget_verdict
+    desc: "Omitting an action/score/reasons entry for one of the input memories in forget mode."
+    severity: high
+  - id: wrong_exit_code
+    desc: "Exiting 0 on error or exiting non-zero on success."
+    severity: med
+
+mandated_defaults:
+  - "A fixed `now` default (2026-01-01T00:00:00Z) is intended when the caller omits `now` -- this is not a bug, it is what keeps output reproducible."
+  - "SKIPping ephemeral chatter (greetings, transient state, bare questions, too-short fragments) in extract mode is correct behavior, not under-extraction."
+  - "difflib + Jaccard token-overlap based similarity/dedup is intended; it is a lexical heuristic, not semantic understanding, so two memories that only share a topic but diverge substantially in wording may legitimately stay unmerged."
+  - "Compression (compress_text) is strictly subtractive plus capitalization/terminal punctuation -- it must never introduce a word that was not in the source span."
+  - "Sticky type floors in forget mode (identity/constraint/decision/preference resist deletion) are intended, not a scoring bug."
+  - "consolidate groups clusters by type first, in the canonical VALID_TYPES order, then by input order within a type."
+
+banned_tools: []

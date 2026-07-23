@@ -1,0 +1,109 @@
+{
+  "name": "memory-extractor",
+  "version": "0.1.0",
+  "description": "A callable, offline Skill that mines durable long-term memories out of a conversation or text, dedupes/consolidates near-duplicate memories into a canonical statement without dropping any hard fact, and applies a documented decay policy to decide what to keep, compress, or delete. Uses only the Python standard library. No network, no API keys.",
+  "entrypoint": "memory_extractor.py",
+  "runtime": {
+    "type": "python",
+    "python": ">=3.9",
+    "command": "python3 memory_extractor.py",
+    "dependencies": "requirements.txt"
+  },
+  "permissions": {
+    "network": false,
+    "filesystem_write": [],
+    "environment_variables": []
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": ["extract", "consolidate", "forget"]
+      },
+      "now": {
+        "type": "string",
+        "description": "Reference instant as an ISO-8601 date or datetime (optional 'Z'). Defaults to the fixed constant 2026-01-01T00:00:00Z when omitted -- the Skill never reads the wall clock, so output stays deterministic."
+      },
+      "messages": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "role": { "type": "string" },
+            "content": { "type": "string" }
+          }
+        },
+        "description": "Conversation turns to mine for mode 'extract'. Mutually exclusive with 'text'."
+      },
+      "text": {
+        "type": "string",
+        "description": "Freeform text to mine for mode 'extract'. Mutually exclusive with 'messages'."
+      },
+      "existing_memories": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "text": { "type": "string" },
+            "type": {
+              "type": "string",
+              "enum": ["fact", "preference", "decision", "constraint", "identity", "todo"]
+            }
+          },
+          "required": ["text"]
+        },
+        "description": "Prior memory store for mode 'extract', used to decide ADD / UPDATE / MERGE / SKIP for each new candidate."
+      },
+      "memories": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "text": { "type": "string" },
+            "type": {
+              "type": "string",
+              "enum": ["fact", "preference", "decision", "constraint", "identity", "todo"]
+            },
+            "salience": { "type": "number", "minimum": 0, "maximum": 1 },
+            "created_at": { "type": "string" },
+            "last_used_at": { "type": "string" },
+            "use_count": { "type": "integer", "minimum": 0 },
+            "ttl_days": { "type": "number", "minimum": 0 }
+          },
+          "required": ["text"]
+        },
+        "description": "Memory store for mode 'consolidate' (clusters and compresses near-duplicates) or mode 'forget' (scores each memory and returns KEEP / COMPRESS / DELETE)."
+      }
+    },
+    "required": ["mode"]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "ok": { "type": "boolean" },
+      "skill": { "type": "string" },
+      "version": { "type": "string" },
+      "mode": { "type": "string" },
+      "data": { "type": "object" },
+      "error": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "required": ["ok", "skill", "version"]
+  },
+  "compliance_notes": [
+    "This Skill runs fully offline: it makes no network calls and reads no API keys or credentials.",
+    "All conversation/memory input is supplied inline (messages, text, existing_memories, memories); the Skill does not fetch, scrape, or write files.",
+    "Output is deterministic: the reference instant 'now' comes from the input (fixed DEFAULT_NOW constant otherwise), never from the wall clock, and there is no randomness anywhere.",
+    "extract only ever restates spans already present in the input; compression is strictly subtractive (filler removal, connective shortening) and is skipped whenever it would drop a token classified as a hard fact.",
+    "consolidate never merges two memories into a canonical statement that would drop a hard fact of either member; every memory that is not merged remains its own single-member cluster.",
+    "Errors are returned as a structured envelope with ok=false and an error.code; a Python traceback is never emitted."
+  ]
+}

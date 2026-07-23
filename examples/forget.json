@@ -1,0 +1,14 @@
+{
+  "mode": "forget",
+  "now": "2026-03-14T09:00:00Z",
+  "memories": [
+    {"id": "m_d1", "type": "identity", "text": "The user is a backend engineer on the payments team at Northwind, based in Berlin (CET).", "salience": 0.92, "created_at": "2025-01-10", "last_used_at": "2025-02-01", "use_count": 3},
+    {"id": "m_c1", "type": "constraint", "text": "Secrets must never be committed to the repository; everything goes through Vault.", "salience": 0.9, "created_at": "2025-06-02", "last_used_at": "2025-06-02", "use_count": 0},
+    {"id": "m_b1", "type": "decision", "text": "The team standardized on PostgreSQL 16 for all new services instead of MySQL.", "salience": 0.86, "created_at": "2026-01-20", "last_used_at": "2026-03-01", "use_count": 9},
+    {"id": "m_a3", "type": "preference", "text": "The user just always runs Prettier with a 100-character line width before committing, in order to keep diffs clean.", "salience": 0.71, "created_at": "2025-09-15", "last_used_at": "2025-11-30", "use_count": 1},
+    {"id": "m_e1", "type": "fact", "text": "The staging API rate limit is 100 req/s per token.", "salience": 0.66, "created_at": "2025-03-01", "last_used_at": "2025-03-01", "use_count": 0},
+    {"id": "m_f1", "type": "todo", "text": "The user needs to update the deployment runbook before the release.", "salience": 0.44, "created_at": "2025-12-01", "last_used_at": "2025-12-05", "use_count": 2},
+    {"id": "m_g1", "type": "todo", "text": "The user needs to review the new on-call rotation draft.", "salience": 0.42, "created_at": "2026-03-05", "last_used_at": "2026-03-10", "use_count": 1},
+    {"id": "m_h1", "type": "fact", "text": "The demo environment password rotates every sprint and is posted in the team channel.", "salience": 0.5, "created_at": "2026-02-01", "last_used_at": "2026-02-20", "use_count": 4, "ttl_days": 14}
+  ]
+}
