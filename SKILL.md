@@ -101,6 +101,21 @@ On any error the runner prints `{"ok": false, ..., "error": {"code",
 "message"}}` and exits 1. It never prints a Python traceback. Error codes:
 `BAD_INPUT`, `UNKNOWN_MODE`, `INTERNAL`.
 
+## Languages
+
+English and Chinese are both first-class. Sentence splitting honours the
+full-width stops `。！？；`, the ephemeral screen knows Chinese greetings and
+transient state, every one of the six type rules carries a Chinese cue list
+alongside its English one, and the filler tables that feed both `compress_text`
+and the similarity comparison have a Chinese half (`老实说`, `其实`,
+`基本上`, sentence-final `吧` / `这样`, ...). Similarity on Chinese is computed
+over Han character bigrams rather than whitespace tokens, so a Chinese store
+dedupes and clusters on the same scale as an English one.
+
+The practical consequence: the same fact written in either language is given
+the same `type`, lands in the same threshold band, and drives the same
+`operation`. Mixed-language stores therefore behave predictably.
+
 ## Determinism
 
 There is no randomness anywhere, and wall-clock time is never read. The

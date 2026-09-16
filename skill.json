@@ -1,6 +1,6 @@
 {
   "name": "memory-extractor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A callable, offline Skill that mines durable long-term memories out of a conversation or text, dedupes/consolidates near-duplicate memories into a canonical statement without dropping any hard fact, and applies a documented decay policy to decide what to keep, compress, or delete. Uses only the Python standard library. No network, no API keys.",
   "entrypoint": "memory_extractor.py",
   "runtime": {

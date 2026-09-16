@@ -45,7 +45,7 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 SKILL_NAME = "memory-extractor"
-SKILL_VERSION = "0.1.0"
+SKILL_VERSION = "0.2.0"
 
 VALID_MODES = ("extract", "consolidate", "forget")
 VALID_TYPES = ("fact", "preference", "decision", "constraint", "identity", "todo")
@@ -146,6 +146,38 @@ LEADING_FILLER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Chinese has no inter-word spaces, so the \b-anchored tables above never fire
+# on it. These mirror them: hedges that carry no fact, removed together with a
+# touching full-width comma. Nothing that changes meaning (必须 / 不能 / 只能 /
+# a number / a version) appears here -- removal stays subtractive, and
+# compress_text still refuses any rewrite that drops a hard fact.
+CJK_PARENTHETICAL_FILLERS: Sequence[str] = (
+    "老实说", "说实话", "坦白说", "坦白讲", "说白了", "我觉得", "我个人觉得",
+    "在我看来", "就我所知", "总的来说", "总体来说", "怎么说呢", "可以说",
+)
+
+CJK_INLINE_FILLERS: Sequence[str] = (
+    "其实", "基本上", "大概", "差不多", "算是", "稍微", "真的", "确实",
+    "绝对", "某种程度上", "反正",
+)
+
+# Sentence-final softeners: only stripped when they sit against a full stop.
+CJK_TRAILING_FILLERS: Sequence[str] = ("这样", "吧", "啊", "呢", "嘛")
+
+CJK_LEADING_FILLER_RE = re.compile(
+    r"^(?:那么|嗯|呃|对了|反正|总之|老实说|说实话|坦白说|其实|基本上)[，、,\s]*"
+)
+
+
+def _cjk_filler_variants(phrase: str) -> List[Tuple[str, str]]:
+    """Same comma-safe ordering as _filler_variants, for full-width commas."""
+    return [
+        (rf"[，,]\s*{phrase}\s*[，,]", "，"),
+        (rf"[，,]\s*{phrase}", ""),
+        (rf"{phrase}\s*[，,]", ""),
+        (rf"{phrase}", ""),
+    ]
+
 WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+/#-]*")
 
 
@@ -175,6 +207,12 @@ for _phrase in PARENTHETICAL_FILLERS:
     FILLER_PATTERNS.extend(_filler_variants(_phrase))
 for _phrase in INLINE_FILLERS:
     FILLER_PATTERNS.append((rf"\b{_phrase}\b", " "))
+for _phrase in CJK_PARENTHETICAL_FILLERS:
+    FILLER_PATTERNS.extend(_cjk_filler_variants(_phrase))
+for _phrase in CJK_INLINE_FILLERS:
+    FILLER_PATTERNS.append((rf"{_phrase}", ""))
+for _phrase in CJK_TRAILING_FILLERS:
+    FILLER_PATTERNS.append((rf"{_phrase}(?=[。！？]|$)", ""))
 
 
 def collapse_ws(text: str) -> str:
@@ -194,10 +232,14 @@ def strip_fillers(text: str) -> str:
     unrelated statements.
     """
     working = LEADING_FILLER_RE.sub("", text)
+    working = CJK_LEADING_FILLER_RE.sub("", working)
     for pattern, replacement in FILLER_PATTERNS:
         working = re.sub(pattern, replacement, working, flags=re.IGNORECASE)
     working = re.sub(r"\s+([,.;:!?])", r"\1", working)
     working = re.sub(r"([,;:])\s*([,.;:])", r"\2", working)
+    working = re.sub(r"[，、]{2,}", "，", working)
+    working = re.sub(r"[，、]\s*([。！？])", r"\1", working)
+    working = re.sub(r"^[，、。；：\s]+", "", working)
     working = collapse_ws(working)
     working = re.sub(r"^[,;:\s]+", "", working)
     working = re.sub(r"[,;:\s]+$", "", working)
@@ -206,7 +248,13 @@ def strip_fillers(text: str) -> str:
 
 def content_tokens(text: str) -> List[str]:
     """Lowercased alphanumeric tokens with stopwords removed."""
-    return [t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in STOPWORDS]
+    return [
+        t
+        for t in re.findall(
+            r"[a-z0-9]+|[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", text.lower()
+        )
+        if t not in STOPWORDS
+    ]
 
 
 def normalized_text(text: str) -> str:
@@ -266,9 +314,27 @@ def similarity(a: str, b: str) -> float:
     if not na or not nb:
         return 0.0
     seq = difflib.SequenceMatcher(None, na, nb).ratio()
-    sa, sb = set(na.split()), set(nb.split())
+    sa, sb = set(tokenize(na)), set(tokenize(nb))
     jaccard = len(sa & sb) / len(sa | sb) if (sa | sb) else 0.0
     return round(0.6 * seq + 0.4 * jaccard, 4)
+
+
+CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def tokenize(text: str) -> List[str]:
+    """Whitespace words for alphabetic scripts, character bigrams for CJK.
+
+    CJK writes without spaces, so `str.split()` collapses a whole Chinese
+    sentence into one token and every Jaccard comparison returns 0 or 1.
+    Bigrams restore graded overlap without needing a segmentation dictionary.
+    """
+    tokens = [t for t in text.split() if not CJK_RE.search(t)]
+    han = CJK_RE.findall(text)
+    tokens.extend(a + b for a, b in zip(han, han[1:]))
+    if len(han) == 1:
+        tokens.append(han[0])
+    return tokens
 
 
 def compress_text(text: str) -> str:
@@ -288,9 +354,10 @@ def compress_text(text: str) -> str:
     if not hard_facts(original).issubset(hard_facts(working)):
         return original
 
-    working = working[0].upper() + working[1:]
-    if working[-1] not in ".!?":
-        working += "."
+    if not CJK_RE.match(working[0]):
+        working = working[0].upper() + working[1:]
+    if working[-1] not in ".!?\u3002\uff01\uff1f":
+        working += "\u3002" if CJK_RE.search(working) else "."
     return working
 
 
@@ -356,7 +423,8 @@ GREETING_RE = re.compile(
     r"^(?:hi|hey|hello|yo|hiya|good (?:morning|afternoon|evening|night)|thanks|"
     r"thank you|thx|ty|cheers|ok|okay|k|sure|cool|nice|great|awesome|perfect|"
     r"got it|sounds good|sgtm|makes sense|no problem|np|yep|yes|yeah|nope|no|"
-    r"bye|goodbye|see ya|later|lol|haha|hmm|welcome)\b",
+    r"bye|goodbye|see ya|later|lol|haha|hmm|welcome)\b"
+    r"|^(?:\u4f60\u597d|\u60a8\u597d|\u65e9\u4e0a\u597d|\u665a\u4e0a\u597d|\u8c22\u8c22|\u591a\u8c22|\u597d\u7684|\u597d\u5427|\u660e\u767d\u4e86|\u6536\u5230|\u4e86\u89e3|\u6ca1\u95ee\u9898|\u884c|\u55ef|\u554a|\u518d\u89c1|\u8f9b\u82e6\u4e86|\u4e0d\u5ba2\u6c14)",
     re.IGNORECASE,
 )
 
@@ -365,7 +433,8 @@ TRANSIENT_RE = re.compile(
     r"(?:sec|minute)|on it|will do|standby|stand by|let me (?:check|look|see|try)|"
     r"looking into it|grabbing (?:coffee|lunch)|heading out|back in a bit|"
     r"i'?m on a call|at lunch|running (?:it|that|the tests) now|deploying now|"
-    r"still (?:running|building|waiting))\b",
+    r"still (?:running|building|waiting))\b"
+    r"|(?:\u7a0d\u7b49|\u7b49\u4e00\u4e0b|\u9a6c\u4e0a\u56de\u6765|\u6211\u770b\u4e00\u4e0b|\u6b63\u5728\u8dd1|\u6b63\u5728\u6784\u5efa|\u5728\u5f00\u4f1a|\u9a6c\u4e0a\u5c31\u597d|\u5148\u8fd9\u6837)",
     re.IGNORECASE,
 )
 
@@ -394,38 +463,58 @@ REUSE_CUE_RE = re.compile(
 # wording it may contain, a constraint outranks a preference, and so on.
 TYPE_RULES: Sequence[Tuple[str, str]] = (
     (
+        # A sentence that opens on a deadline is a dated action item. Checked
+        # first so that "next week we must move X" is a todo, not a constraint.
+        "todo",
+        r"^(?:next week|next month|next quarter|next sprint|tomorrow|this week|"
+        r"by (?:mon|tues|wednes|thurs|fri|satur|sun)day|by the (?:release|demo|deadline)|"
+        r"before (?:mon|tues|wednes|thurs|fri|satur|sun)day|end of (?:week|month|quarter))\b"
+        r"|^(?:下周|下个月|下月|下季度|明天|后天|本周|这周|月底|季度末|周末)",
+    ),
+    (
         "decision",
         r"\b(?:we (?:decided|chose|picked|selected|settled on|agreed)|"
         r"i (?:decided|chose|picked)|decision:|we'?re going with|"
         r"we (?:will|'ll) (?:use|go with|adopt|move to)|"
         r"let'?s (?:use|go with|standardi[sz]e)|going with|"
-        r"standardi[sz]ed on|switching to|migrat(?:ing|ed) to)\b",
+        r"standardi[sz]e[sd]? on|switching to|migrat(?:ing|ed) to)\b"
+        r"|(?:决定|选定|选择了|敲定|改用|改成|切换到|迁移到|统一用|最终采用|定下来|拍板)",
     ),
     (
         "constraint",
         r"\b(?:must not|must never|must|cannot|can'?t|may not|is not allowed|"
         r"not allowed|forbidden|prohibited|required to|is required|we require|"
-        r"never (?:commit|push|merge|store|log|use)|only (?:allowed|permitted)|"
+        r"never (?:commit|push|merge|store|log|use|connect|expose|share|deploy|"
+        r"hardcode|bypass|disable|delete)|only (?:allowed|permitted)|"
+        r"(?:is|are) forbidden|(?:is|are) not permitted|"
         r"no more than|at most|at least|hard requirement|compliance|policy "
-        r"(?:is|requires))\b",
+        r"(?:is|requires))\b"
+        r"|^never\b"
+        r"|(?:绝对不能|不得|不允许|禁止|必须|一定要|不可以|不能提交|只能|要求必须)",
     ),
     (
         "preference",
         r"\b(?:i prefer|we prefer|prefers?|preferred|i like|we like|i hate|"
         r"i don'?t like|i'?d rather|i would rather|favou?rite|"
-        r"i always|we always|i never|we never|always (?:use|run)|by default)\b",
+        r"i always|we always|i never|we never|always (?:use|run)|by default)\b"
+        r"|(?:偏好|更喜欢|习惯于|一向用|总是用|更倾向|喜欢用|不太喜欢)",
     ),
     (
         "identity",
         r"\b(?:my name is|i'?m an? |i am an? |i'?m the |i am the |i work (?:at|on|with)|"
-        r"our team|my team|i'?m based in|i am based in|my role|my timezone|"
-        r"timezone is|i'?m on the|i report to)\b",
+        r"i own|i'?m responsible for|i am responsible for|i lead|i maintain|i handle|"
+        r"(?:our|my) team (?:is|owns|handles|runs|maintains|works on)|"
+        r"i'?m based in|i am based in|my role|my timezone|"
+        r"timezone is|i'?m on the|i report to)\b"
+        r"|(?:我是|我们团队是|我在.{0,6}工作|我负责|我的职位|所在时区)",
     ),
     (
         "todo",
         r"\b(?:todo|to-?do|i need to|we need to|i should|we should|next step|"
         r"action item|remind me|follow ?up|i'?ll |we'?ll |ticket|backlog|"
-        r"before (?:friday|monday|the release|the demo))\b",
+        r"before (?:friday|monday|the release|the demo))\b"
+        r"|(?:待办|需要做|下步|接下来要|记得|待完成|TODO|得先|抽空|尽快)"
+        r"|(?:[^，。]{0,10}(?:之前|以前|前)要)",
     ),
 )
 
@@ -438,7 +527,7 @@ DURABILITY_BASE = {
     "todo": 0.40,
 }
 
-SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|(?<=[\u3002\uff01\uff1f\uff1b])\s*")
 
 
 def split_sentences(text: str) -> List[str]:
@@ -469,9 +558,9 @@ def ephemeral_reason(text: str) -> Optional[str]:
         return "ephemeral: greeting / acknowledgement"
     if TRANSIENT_RE.search(stripped):
         return "ephemeral: transient state, not durable"
-    if stripped.endswith("?"):
+    if stripped.endswith(("?", "\uff1f")):
         return "ephemeral: a question, not an assertion to remember"
-    if len(re.findall(r"[A-Za-z0-9']+", stripped)) < 4:
+    if len(re.findall(r"[A-Za-z0-9']+", stripped)) + len(CJK_RE.findall(stripped)) // 2 < 4:
         return "ephemeral: too short to be a durable memory"
     return None
 
@@ -663,6 +752,15 @@ def mode_extract(obj: Dict[str, Any]) -> Dict[str, Any]:
                 "MERGE",
                 match["id"],
                 f"related to {match['id']} (similarity {score:.2f} in [{MERGE_THRESHOLD}, {UPDATE_THRESHOLD}), same type)",
+            )
+        elif match is not None and score >= MERGE_THRESHOLD:
+            # Reached here only because the types differ; saying the score was
+            # too low would be false, and this reason string is the audit trail.
+            operation, target, reason = (
+                "ADD",
+                None,
+                f"new durable {type_name} (closest {match['id']} similarity {score:.2f}"
+                f" but type '{match['type']}' != '{type_name}')",
             )
         else:
             operation, target, reason = (
