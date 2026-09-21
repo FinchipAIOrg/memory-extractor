@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Memory Extractor — A Memory Store That Forgets</title>
+<style>
+/* ---- hero: asymmetric editorial grid, with the decay motif ---- */
+.hero{padding:44px 0 30px;position:relative;overflow:visible}
+.heroGrid{display:grid;grid-template-columns:1.18fr .82fr;gap:30px;align-items:start}
+.ghostNum{position:absolute;right:-8px;top:-26px;font-size:200px;font-weight:800;line-height:1;
+color:transparent;-webkit-text-stroke:2px #e6eaf1;letter-spacing:-.05em;pointer-events:none;user-select:none;z-index:0}
+.heroL{position:relative;z-index:1}
+.tagpill{display:inline-block;background:var(--ink);color:#fff;font-size:11px;font-weight:800;letter-spacing:.16em;
+text-transform:uppercase;padding:7px 14px;border-radius:999px;margin-bottom:20px}
+h1{font-family:var(--serif);font-size:clamp(38px,7.4vw,74px);line-height:1.02;letter-spacing:-.018em;
+font-weight:700;margin-bottom:18px;position:relative;display:inline-block;text-wrap:balance}
+h1 .u{white-space:nowrap}
+h1 .hl{position:relative;display:inline-block;z-index:1;color:var(--ink)}
+h1 .hl::before{content:"";position:absolute;left:-.06em;right:-.06em;bottom:.04em;height:.36em;
+background:var(--coral);opacity:.9;z-index:-1;transform-origin:left center;transform:scaleX(0);
+animation:swipe .72s cubic-bezier(.65,0,.35,1) .35s forwards;border-radius:2px}
+@keyframes swipe{to{transform:scaleX(1)}}
+h1 .gh{position:absolute;left:0;top:0;color:transparent;-webkit-text-stroke:1.5px var(--faint);
+opacity:.34;transform:translate(7px,7px);z-index:0;pointer-events:none;
+animation:drift 5.5s ease-in-out infinite}
+@keyframes drift{0%,100%{transform:translate(7px,7px);opacity:.34}50%{transform:translate(13px,11px);opacity:.14}}
+.sticker{position:absolute;right:2px;top:14px;transform:rotate(-7deg);background:var(--blue);color:#fff;
+font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;padding:9px 15px;border-radius:8px;
+box-shadow:0 5px 0 rgba(47,92,255,.28);z-index:3;animation:wob 4.4s ease-in-out infinite}
+@keyframes wob{0%,100%{transform:rotate(-7deg) translateY(0)}50%{transform:rotate(-4deg) translateY(-6px)}}
+.sub{font-size:18px;color:var(--dim);max-width:600px;position:relative;z-index:1}
+/* right column: memory cards fade out verdict by verdict, showing the forgetting */
+.decayStack{position:relative;z-index:1;padding-top:6px}
+.dsTitle{font-size:10.5px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin-bottom:11px}
+.chip{background:var(--card);border:2px solid var(--ink);border-radius:11px;padding:10px 13px;margin-bottom:9px;
+display:flex;gap:9px;align-items:center;font-size:12.6px;animation:fadeStep 6s ease-in-out infinite}
+.chip b{font-size:10px;font-weight:800;letter-spacing:.05em;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.chip.k b{background:#e3f6ec;color:var(--green)}
+.chip.c b{background:#fff2dc;color:#a66b00}
+.chip.d b{background:#ffe9e7;color:var(--red)}
+.chip.d{border-style:dashed}
+.chip:nth-child(2){animation-delay:0s}.chip:nth-child(3){animation-delay:.5s}
+.chip:nth-child(4){animation-delay:1s}.chip:nth-child(5){animation-delay:1.5s}
+.chip.k{animation:none}
+@keyframes fadeStep{0%,58%{opacity:1;transform:none}80%{opacity:.2;transform:translateX(16px)}100%{opacity:1;transform:none}}
+@media (max-width:860px){
+ .heroGrid{grid-template-columns:1fr;gap:26px}
+ .ghostNum{font-size:130px;right:-4px;top:-14px}
+ .sticker{right:0;top:2px}
+}
+@media (prefers-reduced-motion:reduce){
+ h1 .hl::before{transform:scaleX(1)!important}
+ h1 .gh{display:none!important}
+ .sticker,.chip{animation:none!important}
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--sans:"Helvetica Neue",Helvetica,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;--serif:Georgia,"Iowan Old Style","Times New Roman","Songti SC",STSong,"Hiragino Mincho ProN",SimSun,serif;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;--ink:#11131a;--dim:#5b6472;--faint:#8a93a3;--line:#e3e7ee;--paper:#fbfaf7;--card:#ffffff;--blue:#2f5cff;--coral:#ff5a4d;--red:#d81e2c;--amber:#f6a623;--green:#118a5a;--codebg:#0f1218;--codefg:#e7ecf5;}
+body{background:var(--paper);color:var(--ink);line-height:1.62;font-family:var(--sans);
+-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.wrap{max-width:960px;margin:0 auto;padding:0 22px}
+.rib{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;font-size:11px;font-weight:800;
+letter-spacing:.14em;text-transform:uppercase;color:var(--faint);border-bottom:2px solid var(--ink);padding:16px 0 10px}
+.rib b{color:var(--coral)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:30px 0 8px}
+.kpi{background:var(--card);border:2px solid var(--ink);border-radius:14px;padding:16px 18px;position:relative;overflow:hidden}
+.kpi .n{font-size:27px;font-weight:800;letter-spacing:-.02em}
+.kpi .l{font-size:12px;color:var(--dim);font-weight:700;letter-spacing:.05em;margin-top:2px}
+h2{font-family:var(--serif);font-size:clamp(23px,3.4vw,33px);font-weight:700;
+letter-spacing:-.01em;margin-bottom:6px}
+.eyebrow{font-size:11px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:var(--blue);margin-bottom:8px}
+section{padding:44px 0;border-top:1px solid var(--line)}
+.lead{color:var(--dim);max-width:720px;margin-bottom:22px}
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.ba>div{border-radius:16px;padding:22px;border:2px solid var(--ink)}
+.before{background:#fff4f2;border-color:var(--coral)!important}
+.after{background:#f1f7ff;border-color:var(--blue)!important}
+.ba h3{font-size:12px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;margin-bottom:12px}
+.before h3{color:var(--red)}.after h3{color:var(--blue)}
+.ba li{margin:0 0 9px 18px;font-size:14.6px;color:#2b313c}
+.caps{display:grid;grid-template-columns:repeat(auto-fit,minmax(248px,1fr));gap:16px}
+.caps .cap{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--blue);border-radius:12px;padding:18px 20px}
+.caps .cap:nth-child(3n+2){border-left-color:var(--coral)}.caps .cap:nth-child(3n+3){border-left-color:var(--amber)}
+.caps .cap h4{font-size:16px;font-weight:800;margin-bottom:6px}
+.caps .cap p{font-size:14.3px;color:var(--dim)}
+.case{background:var(--card);border:2px solid var(--ink);border-radius:16px;padding:0;margin-bottom:22px;overflow:hidden}
+.case .hd{background:var(--ink);color:#fff;padding:13px 20px;display:flex;flex-wrap:wrap;gap:10px;align-items:baseline}
+.case .hd .no{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--amber)}
+.case .hd .ti{font-size:16px;font-weight:700}
+.case .bd{padding:20px}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:14px 0 6px}
+.lbl:first-child{margin-top:0}
+pre{background:var(--codebg);color:var(--codefg);border-radius:10px;padding:14px 16px;overflow-x:auto;
+font-size:12.4px;line-height:1.55;font-family:var(--mono);white-space:pre}
+table{width:100%;border-collapse:collapse;font-size:13.4px;margin-top:4px}
+th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);
+border-bottom:2px solid var(--ink);padding:8px 9px}
+td{padding:9px;border-bottom:1px solid var(--line);vertical-align:top}
+.op{font-weight:800;font-size:11.5px;letter-spacing:.06em;padding:3px 8px;border-radius:6px;white-space:nowrap}
+.op-ADD,.op-KEEP{background:#e3f6ec;color:var(--green)}
+.op-UPDATE{background:#e6efff;color:var(--blue)}
+.op-MERGE,.op-COMPRESS{background:#fff2dc;color:#a66b00}
+.op-SKIP,.op-DELETE{background:#ffe9e7;color:var(--red)}
+.rsn{color:var(--faint);font-size:12.3px}
+.steps{counter-reset:s}
+.step{display:flex;gap:16px;padding:15px 0;border-bottom:1px solid var(--line)}
+.step .n{counter-increment:s;flex:none;width:34px;height:34px;border-radius:10px;background:var(--ink);color:#fff;
+display:grid;place-items:center;font-weight:800;font-size:15px;position:relative}
+.step .n::before{content:counter(s)}
+.step h4{font-size:15.5px;font-weight:700;margin-bottom:2px}
+.step p{font-size:14.3px;color:var(--dim)}
+.who{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:14px}
+.who div{border:1px dashed var(--faint);border-radius:12px;padding:16px 18px;background:var(--card)}
+.who h4{font-size:15px;font-weight:800;margin-bottom:5px}
+.who p{font-size:14px;color:var(--dim)}
+.cta{background:var(--ink);color:#fff;border-radius:18px;padding:34px;margin:12px 0 44px;position:relative;overflow:hidden}
+.cta h2{color:#fff}.cta p{color:#b9c2d1;max-width:560px;margin-top:8px}
+.cta .meta{display:flex;flex-wrap:wrap;gap:22px;margin-top:20px;font-size:13px;color:#8e99ab}
+.cta .meta b{color:var(--amber);display:block;font-size:15px}
+.note{font-size:12.6px;color:var(--faint);margin-top:10px}
+@keyframes rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+.hero,.kpi,.ba>div,.cap,.case,.who div,.cta{animation:rise .6s cubic-bezier(.34,1.56,.64,1) both}
+.kpi:nth-child(2){animation-delay:.07s}.kpi:nth-child(3){animation-delay:.14s}.kpi:nth-child(4){animation-delay:.21s}
+.caps .cap:nth-child(2){animation-delay:.06s}.caps .cap:nth-child(3){animation-delay:.12s}.caps .cap:nth-child(4){animation-delay:.18s}
+.caps .cap:nth-child(5){animation-delay:.24s}.caps .cap:nth-child(6){animation-delay:.3s}
+.kpi::after,.cta::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;
+background:linear-gradient(100deg,transparent,rgba(47,92,255,.16),transparent);transform:skewX(-20deg);
+animation:shim 3.6s ease-in-out infinite;pointer-events:none}
+.cta::after{background:linear-gradient(100deg,transparent,rgba(255,255,255,.16),transparent)}
+.kpi:nth-child(2)::after{animation-delay:.6s}.kpi:nth-child(3)::after{animation-delay:1.2s}.kpi:nth-child(4)::after{animation-delay:1.8s}
+@keyframes shim{0%{left:-60%}55%,100%{left:120%}}
+.step .n::after{content:"";position:absolute;inset:-4px;border-radius:inherit;border:2px solid rgba(47,92,255,.55);
+animation:ping 3s ease-out infinite}
+.step:nth-child(2) .n::after{animation-delay:.4s}.step:nth-child(3) .n::after{animation-delay:.8s}
+.step:nth-child(4) .n::after{animation-delay:1.2s}.step:nth-child(5) .n::after{animation-delay:1.6s}
+@keyframes ping{0%{transform:scale(.85);opacity:.9}100%{transform:scale(1.9);opacity:0}}
+.cta::before{content:"";position:absolute;top:50%;left:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;
+border:2px solid rgba(255,255,255,.3);animation:grow 3.2s ease-out infinite;pointer-events:none}
+@keyframes grow{0%{transform:scale(0);opacity:.8}100%{transform:scale(9);opacity:0}}
+@media (max-width:720px){.ba{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){
+ *{animation:none!important;transition:none!important}
+ *::before,*::after{animation:none!important}
+ .kpi::after,.cta::after,.cta::before,.step .n::after{display:none!important}
+}
+
+/* ---------- shared stage chrome ---------- */
+.stage{position:relative;overflow:hidden;border-radius:22px;background:var(--ink);
+padding:30px 26px 34px;box-shadow:0 26px 70px rgba(17,19,26,.22);isolation:isolate}
+.stage::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;
+background:repeating-linear-gradient(0deg,transparent 0 31px,rgba(255,255,255,.045) 31px 32px),
+repeating-linear-gradient(90deg,transparent 0 31px,rgba(255,255,255,.045) 31px 32px)}
+.stage .cap{position:relative;z-index:3;text-align:center;margin-top:22px;
+font-size:10.5px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.45)}
+.stage .eyecap{position:relative;z-index:3;font-size:10.5px;font-weight:800;letter-spacing:.18em;
+text-transform:uppercase;color:var(--accent2);margin-bottom:18px}
+.art{position:relative;z-index:2;background:var(--card);border-radius:18px;
+box-shadow:0 30px 70px rgba(0,0,0,.34),0 4px 0 rgba(0,0,0,.1);
+transform:perspective(1150px) rotateX(7deg) rotateY(-10deg) rotate(1.4deg);
+animation:breathe 9s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:perspective(1150px) rotateX(7deg) rotateY(-10deg) rotate(1.4deg)}
+50%{transform:perspective(1150px) rotateX(4deg) rotateY(-5deg) rotate(.4deg) translateY(-8px)}}
+.beam{position:absolute;left:6%;right:6%;height:3px;top:46%;z-index:4;border-radius:3px;
+background:var(--accent2);box-shadow:0 0 22px var(--accent2),0 0 44px var(--accent2);
+animation:scan 4.2s ease-in-out infinite;pointer-events:none}
+@keyframes scan{0%,100%{transform:translateY(-118px)}50%{transform:translateY(120px)}}
+/* ---------- 1. forgetting bench ---------- */
+.st-forget .art{padding:18px 16px}
+.mcard{display:flex;gap:10px;align-items:center;border:2px solid var(--ink);border-radius:11px;
+padding:10px 12px;margin-bottom:8px;font-size:12.4px;background:var(--card);position:relative}
+.mcard:last-child{margin-bottom:0}
+.mcard b{font-size:9.6px;font-weight:800;letter-spacing:.07em;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.mcard.k b{background:var(--okbg);color:var(--okfg)}
+.mcard.c b{background:var(--wrnbg);color:var(--wrnfg)}
+.mcard.d b{background:var(--badbg);color:var(--badfg)}
+.mcard.d{border-style:dashed;animation:drop 4.2s ease-in-out infinite}
+.mcard.c{animation:dim 4.2s ease-in-out infinite}
+.mcard.k{animation:flash 4.2s ease-in-out infinite}
+.mcard.d:nth-of-type(4){animation-delay:.18s}
+@keyframes drop{0%,44%{opacity:1;transform:none}62%{opacity:.08;transform:translateX(38px) rotate(2deg)}
+86%,100%{opacity:1;transform:none}}
+@keyframes dim{0%,44%{opacity:1}62%{opacity:.42}86%,100%{opacity:1}}
+@keyframes flash{0%,40%,70%,100%{box-shadow:none}52%{box-shadow:0 0 0 4px var(--okbg)}}
+/* ---------- 2. verdict bench ---------- */
+.st-verdict{display:grid;grid-template-columns:1fr 132px;gap:20px;align-items:center}
+.st-verdict .art{padding:0;overflow:hidden;background:var(--codebg)}
+.tbar{display:flex;gap:6px;align-items:center;padding:9px 13px;background:rgba(255,255,255,.06)}
+.tbar i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.22)}
+.tbar span{margin-left:8px;font-size:10.5px;font-family:var(--mono);color:rgba(255,255,255,.5)}
+.tcode{position:relative;padding:14px 15px;font-family:var(--mono);font-size:11.4px;line-height:1.85;
+color:var(--codefg);white-space:pre;overflow:hidden}
+.tcode .k{color:var(--accent2)}
+.tcode .v{color:rgba(255,255,255,.55)}
+.linehl{position:absolute;left:0;right:0;height:21px;top:14px;background:rgba(255,255,255,.1);
+border-left:3px solid var(--accent2);animation:stepdown 8s steps(7) infinite;pointer-events:none}
+@keyframes stepdown{to{transform:translateY(147px)}}
+.stamps{position:relative;z-index:2;height:118px}
+.stamp{position:absolute;left:0;right:0;text-align:center;font-size:13.5px;font-weight:800;
+letter-spacing:.1em;padding:11px 0;border-radius:11px;opacity:0;
+transform:rotate(-8deg);animation:stamp 8s ease-in-out infinite}
+.stamp.s1{background:var(--okbg);color:var(--okfg);top:0}
+.stamp.s2{background:var(--infbg);color:var(--inffg);top:0;animation-delay:2s}
+.stamp.s3{background:var(--wrnbg);color:var(--wrnfg);top:0;animation-delay:4s}
+.stamp.s4{background:var(--badbg);color:var(--badfg);top:0;animation-delay:6s}
+@keyframes stamp{0%{opacity:0;transform:scale(1.7) rotate(-14deg)}
+5%{opacity:1;transform:scale(.92) rotate(-8deg)}9%{transform:scale(1) rotate(-8deg)}
+24%{opacity:1}26%,100%{opacity:0;transform:scale(1) rotate(-8deg)}}
+.stampRing{position:absolute;left:50%;top:22px;width:34px;height:34px;margin-left:-17px;border-radius:50%;
+border:2px solid var(--accent2);animation:ring 2s ease-out infinite;pointer-events:none}
+@keyframes ring{0%{transform:scale(.4);opacity:.8}100%{transform:scale(3.4);opacity:0}}
+/* ---------- 3. rerun rig ---------- */
+.st-rerun .art{padding:16px 15px}
+.rrow{display:flex;gap:10px;align-items:center;font-size:11.6px;padding:8px 2px;
+border-bottom:1px solid var(--line)}
+.rrow:last-child{border-bottom:none}
+.rcase{font-family:var(--mono);font-weight:800;color:var(--ink)}
+.rx{font-size:9.8px;font-weight:800;letter-spacing:.1em;color:var(--faint)}
+.rhash{margin-left:auto;font-family:var(--mono);font-size:10.4px;color:var(--faint)}
+.tick{flex:none;width:17px;height:17px}
+.tick path{fill:none;stroke:var(--okfg);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;
+stroke-dasharray:22;stroke-dashoffset:22;animation:drawtick 4.2s ease-out infinite}
+@keyframes drawtick{0%,30%{stroke-dashoffset:22}48%,92%{stroke-dashoffset:0}100%{stroke-dashoffset:22}}
+.odo{display:inline-flex;height:1.15em;overflow:hidden;vertical-align:-.16em;line-height:1.15}
+.odo i{display:block;font-style:normal;animation:roll 4.2s cubic-bezier(.6,0,.2,1) infinite}
+@keyframes roll{0%,16%{transform:translateY(0)}24%,40%{transform:translateY(-1.15em)}
+48%,64%{transform:translateY(-2.3em)}72%,88%{transform:translateY(-3.45em)}96%,100%{transform:translateY(-4.6em)}}
+/* ---------- 4. round carousel ---------- */
+.st-rounds .fan{position:relative;z-index:2;display:flex;justify-content:center;align-items:flex-end;
+gap:10px;padding:16px 0 8px;perspective:1100px}
+.fcard{width:104px;background:var(--card);border-radius:13px;padding:14px 10px;text-align:center;
+box-shadow:0 18px 44px rgba(0,0,0,.3);animation:lift 7.5s ease-in-out infinite}
+.fcard:nth-child(1){transform:rotate(-7deg)}
+.fcard:nth-child(2){transform:rotate(-3.5deg)}
+.fcard:nth-child(3){transform:rotate(0deg)}
+.fcard:nth-child(4){transform:rotate(3.5deg)}
+.fcard:nth-child(5){transform:rotate(7deg)}
+.fcard:nth-child(2){animation-delay:1.5s}.fcard:nth-child(3){animation-delay:3s}
+.fcard:nth-child(4){animation-delay:4.5s}.fcard:nth-child(5){animation-delay:6s}
+@keyframes lift{0%,14%,100%{transform:translateY(0) scale(1);box-shadow:0 18px 44px rgba(0,0,0,.3)}
+6%{transform:translateY(-16px) scale(1.06);box-shadow:0 30px 60px rgba(0,0,0,.4)}}
+.fno{font-size:9.6px;font-weight:800;letter-spacing:.16em;color:var(--faint)}
+.flab{font-size:12.4px;font-weight:800;margin:5px 0 8px}
+.fcnt{font-size:25px;font-weight:800;font-family:var(--mono);color:var(--accent);line-height:1}
+.fcard.pk .fcnt{color:var(--accent2)}
+.spot{position:absolute;top:0;bottom:0;width:150px;z-index:1;pointer-events:none;border-radius:50%;
+background:radial-gradient(closest-side,rgba(255,255,255,.14),transparent);
+animation:travel 7.5s ease-in-out infinite}
+@keyframes travel{0%{left:2%}50%{left:76%}100%{left:2%}}
+.farrow{align-self:center;color:rgba(255,255,255,.3);font-size:15px;font-weight:800;padding-bottom:26px}
+/* ---------- table row reveal, used on every page ---------- */
+tbody tr{animation:rowin .5s ease-out both}
+tbody tr:nth-child(1){animation-delay:.02s}tbody tr:nth-child(2){animation-delay:.06s}
+tbody tr:nth-child(3){animation-delay:.1s}tbody tr:nth-child(4){animation-delay:.14s}
+tbody tr:nth-child(5){animation-delay:.18s}tbody tr:nth-child(6){animation-delay:.22s}
+tbody tr:nth-child(7){animation-delay:.26s}tbody tr:nth-child(n+8){animation-delay:.3s}
+@keyframes rowin{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+/* ---------- progress meter ---------- */
+.meters{display:grid;gap:11px;margin-top:14px}
+.meter{display:grid;grid-template-columns:132px 1fr 56px;gap:12px;align-items:center;font-size:12.4px}
+.meter .mn{font-weight:700;color:var(--dim)}
+.meter .mt{height:9px;border-radius:9px;background:var(--line);overflow:hidden}
+.meter .mf{display:block;height:100%;border-radius:9px;background:var(--accent);
+transform-origin:left center;transform:scaleX(0);animation:fill 1.1s cubic-bezier(.34,1.3,.64,1) .2s forwards}
+.meter.full .mf{background:var(--okfg)}
+.meter .mv{text-align:right;font-weight:800;font-family:var(--mono);font-variant-numeric:tabular-nums}
+@keyframes fill{to{transform:scaleX(var(--p))}}
+@media (max-width:640px){
+ .st-verdict{grid-template-columns:1fr}
+ .stamps{height:58px}
+ .fcard{width:66px;padding:10px 6px}.fcnt{font-size:19px}
+ .meter{grid-template-columns:96px 1fr 48px}
+}
+@media (prefers-reduced-motion:reduce){
+ .art,.mcard,.stamp,.fcard,.odo i,tbody tr{animation:none!important;opacity:1!important;transform:none!important}
+ .art{transform:none!important}
+ .beam,.linehl,.spot,.stampRing{display:none!important}
+ .tick path{stroke-dashoffset:0!important;animation:none!important}
+ .meter .mf{transform:scaleX(var(--p))!important;animation:none!important}
+ .fcard:nth-child(n){transform:none!important}
+}
+
+.chart{width:100%;height:auto;display:block;margin:14px 0 6px;overflow:visible}
+.gl{stroke:#e3e7ee;stroke-width:1}
+.hlx{stroke:#ff5a4d;stroke-width:1.5;stroke-dasharray:4 4}
+.ax{font-size:11px;fill:#8a93a3;font-weight:600}
+.axk{font-size:11px;fill:#ff5a4d;font-weight:800}
+.line{fill:none;stroke:#2f5cff;stroke-width:3;stroke-linecap:round;
+stroke-dasharray:100;stroke-dashoffset:100;animation:draw 1.6s ease-out forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.glowline{fill:none;stroke:#2f5cff;stroke-width:8;opacity:.16;stroke-linecap:round;
+stroke-dasharray:8 18;animation:ants 2.4s linear infinite}
+@keyframes ants{to{stroke-dashoffset:-52}}
+.pt{opacity:0;animation:pop .45s cubic-bezier(.34,1.56,.64,1) forwards}
+.ptl{font-size:10.5px;font-weight:800;opacity:0;animation:pop .45s ease-out forwards}
+@keyframes pop{from{opacity:0;transform:scale(.3)}to{opacity:1;transform:none}}
+.zn{transform-origin:left center;transform:scaleX(0);animation:grow .7s cubic-bezier(.34,1.56,.64,1) forwards}
+@keyframes grow{to{transform:scaleX(1)}}
+.zl{font-size:11.5px;font-weight:800;letter-spacing:.08em}
+.mk{opacity:0;animation:pop .5s cubic-bezier(.34,1.56,.64,1) forwards}
+.mkl{font-size:12px;font-weight:800}
+.conn{stroke:#d9dfe9;stroke-width:2}
+.ants{stroke:#2f5cff;stroke-width:2.5;stroke-dasharray:6 10;animation:march 1.1s linear infinite}
+@keyframes march{to{stroke-dashoffset:-32}}
+.arw{fill:#2f5cff}
+.nd{opacity:0;animation:pop .55s cubic-bezier(.34,1.56,.64,1) forwards}
+.nc{fill:#11131a}
+.ring{fill:none;stroke:#2f5cff;stroke-width:2;opacity:.6;transform-origin:center;
+transform-box:fill-box;animation:ping 2.6s ease-out infinite}
+@keyframes ping{0%{transform:scale(.8);opacity:.75}100%{transform:scale(1.65);opacity:0}}
+.nn{fill:#fff;font-size:15px;font-weight:800}
+.nt{font-size:12.5px;font-weight:800;fill:#11131a}
+.ns{font-size:11px;fill:#8a93a3;font-weight:600}
+@media (prefers-reduced-motion:reduce){
+ .line{stroke-dashoffset:0!important;animation:none!important}
+ .glowline{display:none!important}
+ .pt,.ptl,.mk,.nd{opacity:1!important;animation:none!important}
+ .zn{transform:scaleX(1)!important;animation:none!important}
+ .ants,.ring{animation:none!important}
+ .ring{display:none!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="rib"><b>Finch Skill</b><span>Memory Extractor</span><span>Base Mainnet · MIT · Free</span></div>
+  <div class="hero">
+    <div class="ghostNum" aria-hidden="true">0.35</div>
+    <div class="sticker">Runs offline</div>
+    <div class="heroGrid">
+      <div class="heroL">
+        <span class="tagpill">Offline · Zero dependencies · Deterministic</span>
+        <h1><span class="gh" aria-hidden="true"><span class="u">A memory store</span> <span class="u"><span class="gx">that forgets</span></span></span><span class="u">A memory store</span> <span class="u"><span class="hl">that forgets</span></span></h1>
+        <p class="sub">Turns a conversation into an auditable long-term memory store: every memory carries a type, a value score, the quote it came from, and an explicit verdict on whether to add, refine, merge, skip or forget it. No network, no API keys.</p>
+      </div>
+      <div class="stage st-forget"><div class="eyecap">Real verdicts from case 03</div><div class="art"><div class="mcard k"><b>KEEP</b><span>Backend engineer on the payments team</span></div><div class="mcard k"><b>KEEP</b><span>New services standardise on PostgreSQL 16</span></div><div class="mcard c"><b>COMPRESS</b><span>I prefer TypeScript for backend work</span></div><div class="mcard d"><b>DELETE</b><span>Canary starts at 5% of traffic</span></div><div class="mcard d"><b>DELETE</b><span>Move settlement job (TTL expired)</span></div></div><div class="beam"></div><div class="cap">2 kept · 1 compressed · 2 deleted</div></div>
+    </div>
+    <div class="kpis"><div class="kpi"><div class="n">3</div><div class="l">Modes: extract / consolidate / forget</div></div><div class="kpi"><div class="n">4</div><div class="l">Verdicts: ADD / UPDATE / MERGE / SKIP</div></div><div class="kpi"><div class="n">0</div><div class="l">Third-party dependencies (stdlib only)</div></div><div class="kpi"><div class="n">100%</div><div class="l">Reproducible (byte-identical output)</div></div></div>
+  </div>
+  <section>
+    <div class="eyebrow">01</div><h2>Differences</h2>
+    <div class="ba" style="margin-top:20px">
+      <div class="before"><h3>Before</h3><ul><li>The whole transcript goes into a vector store, small talk included.</li><li>The same fact reappears in new wording and is stored again.</li><li>No way to say why a memory was kept, or where it came from.</li><li>No policy for what to drop, so the store only ever grows.</li><li>The same input produces different results on a second run.</li></ul></div>
+      <div class="after"><h3>After (actual run)</h3><ul><li>Small talk is classified as ephemeral and skipped; only durable spans survive.</li><li>A rewrite at 0.88 similarity is routed to UPDATE, refining the existing memory instead of duplicating it.</li><li>Every memory carries an evidence.quote and a four-part score breakdown.</li><li>Forget mode scores value, recency and frequency into KEEP / COMPRESS / DELETE.</li><li>Three consecutive runs on the same input hash to the same SHA-256.</li></ul></div>
+    </div>
+  </section>
+  <section>
+    <div class="eyebrow">02</div><h2>Capabilities</h2>
+    <div class="caps" style="margin-top:20px"><div class="cap"><h4>Split and screen</h4><p>Splits the input into sentence-level spans and skips greetings, transient state, questions and fragments too short to be durable.</p></div><div class="cap"><h4>Six memory types</h4><p>fact / preference / decision / constraint / identity / todo, with separate trigger rules for English and Chinese.</p></div><div class="cap"><h4>Four-part value rubric</h4><p>Specificity, durability, reuse likelihood and actor relevance are all returned with the output, not collapsed into one opaque number.</p></div><div class="cap"><h4>Four-way dedupe</h4><p>Similarity against existing memories: ≥0.90 skips, [0.72,0.90) refines, [0.55,0.72) merges, anything lower is added.</p></div><div class="cap"><h4>Mandatory provenance</h4><p>Every candidate must carry an evidence.quote from the source text, so a memory cannot be invented.</p></div><div class="cap"><h4>Explainable forgetting</h4><p>Recency decays on a 45-day half-life, identity and constraint have sticky floors, and an explicit TTL overrides both.</p></div></div>
+  </section>
+  <section>
+    <div class="eyebrow">03</div><h2>Cases</h2>
+    <p class="lead">All three cases below are raw output from running memory_extractor.py. Nothing is edited; every input and output reproduces exactly.</p>
+    <div class="case">
+<div class="hd"><span class="no">CASE 01</span><span class="ti">Extract durable memories from a conversation</span></div>
+<div class="bd">
+  <p class="rsn" style="margin-bottom:14px">The everyday path: small talk is dropped and three durable statements are typed and scored.</p>
+  <div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;extract&quot;,
+  &quot;now&quot;: &quot;2026-03-14T09:00:00Z&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Good morning. We decided all new services standardise on PostgreSQL 16 instead of MySQL. I prefer TypeScript for backend work. Secrets must never be committed to the repository. One sec, let me check the dashboard.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;assistant&quot;,
+      &quot;content&quot;: &quot;Got it.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;By the way, I am a backend engineer on the payments team, based in Berlin. Next week we need to move the settlement job to the new cluster, remember to follow up.&quot;
+    }
+  ]
+}</pre>
+  <div class="lbl">Output / Result</div>
+  <table><thead><tr><th>Verdict</th><th>Type</th><th>Score</th><th>Memory</th><th>Reason</th></tr></thead><tbody><tr><td><span class="op op-ADD">ADD</span></td><td>decision</td><td>0.860</td><td>We decided all new services standardise on PostgreSQL 16 instead of MySQL.</td><td class="rsn">new durable decision (best existing similarity 0.00 &lt; 0.55)</td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>preference</td><td>0.767</td><td>I prefer TypeScript for backend work.</td><td class="rsn">new durable preference (best existing similarity 0.09 &lt; 0.55)</td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>constraint</td><td>0.650</td><td>Secrets must never be committed to the repository.</td><td class="rsn">new durable constraint (best existing similarity 0.23 &lt; 0.55)</td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>identity</td><td>0.833</td><td>By the way, I am a backend engineer on the payments team, based in Berlin.</td><td class="rsn">new durable identity (best existing similarity 0.21 &lt; 0.55)</td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>todo</td><td>0.490</td><td>Next week we need to move the settlement job to the new cluster, remember to follow up.</td><td class="rsn">new durable todo (best existing similarity 0.21 &lt; 0.55)</td></tr></tbody></table>
+  
+</div></div><div class="case">
+<div class="hd"><span class="no">CASE 02</span><span class="ti">Decide against an existing memory store</span></div>
+<div class="bd">
+  <p class="rsn" style="margin-bottom:14px">The core value: one run produces UPDATE, MERGE, SKIP and ADD verdicts side by side.</p>
+  <div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;extract&quot;,
+  &quot;now&quot;: &quot;2026-03-14T09:00:00Z&quot;,
+  &quot;existing_memories&quot;: [
+    {
+      &quot;id&quot;: &quot;m_en0001&quot;,
+      &quot;text&quot;: &quot;I prefer TypeScript for backend work.&quot;,
+      &quot;type&quot;: &quot;preference&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_en0002&quot;,
+      &quot;text&quot;: &quot;All new services standardise on PostgreSQL 16.&quot;,
+      &quot;type&quot;: &quot;decision&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_en0003&quot;,
+      &quot;text&quot;: &quot;Production databases need regular backups.&quot;,
+      &quot;type&quot;: &quot;constraint&quot;
+    }
+  ],
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;I prefer TypeScript for all backend work. All new services standardise on PostgreSQL 16. Production databases must have regular backups and restore checks. Canary releases start at 5% of traffic before widening.&quot;
+    }
+  ]
+}</pre>
+  <div class="lbl">Output / Result</div>
+  <table><thead><tr><th>Verdict</th><th>Type</th><th>Score</th><th>Memory</th><th>Reason</th></tr></thead><tbody><tr><td><span class="op op-UPDATE">UPDATE</span></td><td>preference</td><td>0.767</td><td>I prefer TypeScript for all backend work.</td><td class="rsn">refines m_en0001 (similarity 0.88 in [0.72, 0.9), same type)</td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td>0.583</td><td>All new services standardise on PostgreSQL 16.</td><td class="rsn">duplicate of m_en0002 (similarity 1.00 &gt;= 0.9)</td></tr><tr><td><span class="op op-MERGE">MERGE</span></td><td>constraint</td><td>0.650</td><td>Production databases must have regular backups and restore checks.</td><td class="rsn">related to m_en0003 (similarity 0.66 in [0.55, 0.72), same type)</td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>fact</td><td>0.520</td><td>Canary releases start at 5% of traffic before widening.</td><td class="rsn">new durable fact (best existing similarity 0.23 &lt; 0.55)</td></tr></tbody></table>
+  
+</div></div><div class="case">
+<div class="hd"><span class="no">CASE 03</span><span class="ti">Decide what to forget</span></div>
+<div class="bd">
+  <p class="rsn" style="margin-bottom:14px">The differentiated path: every verdict carries its full derivation, including recency, frequency and type floors.</p>
+  <div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;forget&quot;,
+  &quot;now&quot;: &quot;2026-03-14T09:00:00Z&quot;,
+  &quot;memories&quot;: &quot;&lt;6 memories with salience / created_at / last_used_at / use_count&gt;&quot;
+}</pre>
+  <div class="lbl">Output / Result</div>
+  <table><thead><tr><th>Verdict</th><th>Type</th><th>Score</th><th>Memory</th><th>Reason</th></tr></thead><tbody><tr><td><span class="op op-KEEP">KEEP</span></td><td>identity</td><td>0.600</td><td>I am a backend engineer on the payments team, based in Berlin.</td><td class="rsn">score 0.600 &gt;= 0.55 -&gt; KEEP</td></tr><tr><td><span class="op op-KEEP">KEEP</span></td><td>constraint</td><td>0.600</td><td>Secrets must never be committed to the repository.</td><td class="rsn">score 0.600 &gt;= 0.55 -&gt; KEEP</td></tr><tr><td><span class="op op-KEEP">KEEP</span></td><td>decision</td><td>0.796</td><td>All new services standardise on PostgreSQL 16.</td><td class="rsn">score 0.796 &gt;= 0.55 -&gt; KEEP</td></tr><tr><td><span class="op op-COMPRESS">COMPRESS</span></td><td>preference</td><td>0.411</td><td>I prefer TypeScript for backend work.</td><td class="rsn">score 0.411 in [0.3, 0.55) -&gt; COMPRESS</td></tr><tr><td><span class="op op-DELETE">DELETE</span></td><td>fact</td><td>0.263</td><td>Canary releases start at 5% of traffic before widening.</td><td class="rsn">score 0.263 &lt; 0.3 -&gt; DELETE</td></tr><tr><td><span class="op op-DELETE">DELETE</span></td><td>todo</td><td>0.282</td><td>Move the settlement job to the new cluster next week.</td><td class="rsn">explicit ttl_days=30 exceeded (age 194d) -&gt; DELETE, overrides type floor</td></tr></tbody></table>
+  <div class="lbl">Summary</div><pre>{&quot;total&quot;: 6, &quot;keep&quot;: 3, &quot;compress&quot;: 1, &quot;delete&quot;: 2, &quot;bytes_reclaimed_estimate&quot;: 108}</pre>
+</div></div>
+  </section>
+  <section>
+    <div class="eyebrow">04</div><h2>Pipeline</h2>
+    <svg viewBox="0 0 760 140" class="chart" role="img" aria-label="Six-stage pipeline diagram"><line x1="86.0" y1="58" x2="149.2" y2="58" class="conn"/><line x1="86.0" y1="58" x2="149.2" y2="58" class="ants" style="animation-delay:0.00s"/><polygon points="149.2,58 141.2,53 141.2,63" class="arw"/><line x1="217.2" y1="58" x2="280.4" y2="58" class="conn"/><line x1="217.2" y1="58" x2="280.4" y2="58" class="ants" style="animation-delay:0.22s"/><polygon points="280.4,58 272.4,53 272.4,63" class="arw"/><line x1="348.4" y1="58" x2="411.6" y2="58" class="conn"/><line x1="348.4" y1="58" x2="411.6" y2="58" class="ants" style="animation-delay:0.44s"/><polygon points="411.6,58 403.6,53 403.6,63" class="arw"/><line x1="479.6" y1="58" x2="542.8" y2="58" class="conn"/><line x1="479.6" y1="58" x2="542.8" y2="58" class="ants" style="animation-delay:0.66s"/><polygon points="542.8,58 534.8,53 534.8,63" class="arw"/><line x1="610.8" y1="58" x2="674.0" y2="58" class="conn"/><line x1="610.8" y1="58" x2="674.0" y2="58" class="ants" style="animation-delay:0.88s"/><polygon points="674.0,58 666.0,53 666.0,63" class="arw"/><g class="nd" style="animation-delay:0.00s"><circle cx="52.0" cy="58" r="26" class="ring" style="animation-delay:0.00s"/><circle cx="52.0" cy="58" r="24" class="nc"/><text x="52.0" y="64" class="nn" text-anchor="middle">1</text><text x="52.0" y="106" class="nt" text-anchor="middle">Split</text><text x="52.0" y="122" class="ns" text-anchor="middle">sentences</text></g><g class="nd" style="animation-delay:0.12s"><circle cx="183.2" cy="58" r="26" class="ring" style="animation-delay:0.50s"/><circle cx="183.2" cy="58" r="24" class="nc"/><text x="183.2" y="64" class="nn" text-anchor="middle">2</text><text x="183.2" y="106" class="nt" text-anchor="middle">Screen</text><text x="183.2" y="122" class="ns" text-anchor="middle">ephemeral</text></g><g class="nd" style="animation-delay:0.24s"><circle cx="314.4" cy="58" r="26" class="ring" style="animation-delay:1.00s"/><circle cx="314.4" cy="58" r="24" class="nc"/><text x="314.4" y="64" class="nn" text-anchor="middle">3</text><text x="314.4" y="106" class="nt" text-anchor="middle">Classify</text><text x="314.4" y="122" class="ns" text-anchor="middle">six types</text></g><g class="nd" style="animation-delay:0.36s"><circle cx="445.6" cy="58" r="26" class="ring" style="animation-delay:1.50s"/><circle cx="445.6" cy="58" r="24" class="nc"/><text x="445.6" y="64" class="nn" text-anchor="middle">4</text><text x="445.6" y="106" class="nt" text-anchor="middle">Score</text><text x="445.6" y="122" class="ns" text-anchor="middle">four axes</text></g><g class="nd" style="animation-delay:0.48s"><circle cx="576.8" cy="58" r="26" class="ring" style="animation-delay:2.00s"/><circle cx="576.8" cy="58" r="24" class="nc"/><text x="576.8" y="64" class="nn" text-anchor="middle">5</text><text x="576.8" y="106" class="nt" text-anchor="middle">Compare</text><text x="576.8" y="122" class="ns" text-anchor="middle">similarity</text></g><g class="nd" style="animation-delay:0.60s"><circle cx="708.0" cy="58" r="26" class="ring" style="animation-delay:2.50s"/><circle cx="708.0" cy="58" r="24" class="nc"/><text x="708.0" y="64" class="nn" text-anchor="middle">6</text><text x="708.0" y="106" class="nt" text-anchor="middle">Decide</text><text x="708.0" y="122" class="ns" text-anchor="middle">one of four</text></g></svg>
+  </section>
+  <section>
+    <div class="eyebrow">05</div><h2>Thresholds</h2>
+    <p class="lead">The vertical markers are the real similarity values from case 02; the band edges are the threshold constants in the source.</p>
+    <svg viewBox="0 0 760 130" class="chart" role="img" aria-label="Similarity bands with real values">
+<rect x="64.0" y="62" width="370.7" height="26" fill="#118a5a" opacity=".16" class="zn" style="animation-delay:0.0s"/><rect x="64.0" y="62" width="370.7" height="26" fill="none" stroke="#118a5a" stroke-width="2"/><text x="249.4" y="80" class="zl" fill="#118a5a" text-anchor="middle">ADD</text><rect x="434.7" y="62" width="114.6" height="26" fill="#c07800" opacity=".16" class="zn" style="animation-delay:0.1s"/><rect x="434.7" y="62" width="114.6" height="26" fill="none" stroke="#c07800" stroke-width="2"/><text x="492.0" y="80" class="zl" fill="#c07800" text-anchor="middle">MERGE</text><rect x="549.3" y="62" width="121.3" height="26" fill="#2f5cff" opacity=".16" class="zn" style="animation-delay:0.2s"/><rect x="549.3" y="62" width="121.3" height="26" fill="none" stroke="#2f5cff" stroke-width="2"/><text x="609.9" y="80" class="zl" fill="#2f5cff" text-anchor="middle">UPDATE</text><rect x="670.6" y="62" width="67.4" height="26" fill="#d81e2c" opacity=".16" class="zn" style="animation-delay:0.3s"/><rect x="670.6" y="62" width="67.4" height="26" fill="none" stroke="#d81e2c" stroke-width="2"/><text x="704.3" y="80" class="zl" fill="#d81e2c" text-anchor="middle">SKIP</text><text x="64.0" y="106" class="ax" text-anchor="middle">0</text><text x="434.7" y="106" class="ax" text-anchor="middle">0.55</text><text x="549.3" y="106" class="ax" text-anchor="middle">0.72</text><text x="670.6" y="106" class="ax" text-anchor="middle">0.9</text><text x="738.0" y="106" class="ax" text-anchor="middle">1</text><g class="mk" style="animation-delay:0.60s"><line x1="657.1" y1="54" x2="657.1" y2="92" stroke="#2f5cff" stroke-width="2.5"/><circle cx="657.1" cy="50" r="5" fill="#2f5cff"/><text x="657.1" y="40" class="mkl" fill="#2f5cff" text-anchor="middle">0.88</text></g><g class="mk" style="animation-delay:0.76s"><line x1="738.0" y1="54" x2="738.0" y2="92" stroke="#d81e2c" stroke-width="2.5"/><circle cx="738.0" cy="50" r="5" fill="#d81e2c"/><text x="738.0" y="40" class="mkl" fill="#d81e2c" text-anchor="middle">1.00</text></g><g class="mk" style="animation-delay:0.92s"><line x1="508.8" y1="54" x2="508.8" y2="92" stroke="#c07800" stroke-width="2.5"/><circle cx="508.8" cy="50" r="5" fill="#c07800"/><text x="508.8" y="40" class="mkl" fill="#c07800" text-anchor="middle">0.66</text></g><g class="mk" style="animation-delay:1.08s"><line x1="219.0" y1="54" x2="219.0" y2="92" stroke="#118a5a" stroke-width="2.5"/><circle cx="219.0" cy="50" r="5" fill="#118a5a"/><text x="219.0" y="40" class="mkl" fill="#118a5a" text-anchor="middle">0.23</text></g></svg>
+  </section>
+  <section>
+    <div class="eyebrow">06</div><h2>Decay</h2>
+    <p class="lead">The curve is the recency function 45/(45+days); the dots are the six memories from case 03 at their real positions, coloured by final verdict.</p>
+    <svg viewBox="0 0 760 250" class="chart" role="img" aria-label="Recency decay curve with real memories">
+<g><line x1="64" y1="212.0" x2="738" y2="212.0" class="gl"/><text x="54" y="216.0" class="ax" text-anchor="end">0.0</text><line x1="64" y1="166.0" x2="738" y2="166.0" class="gl"/><text x="54" y="170.0" class="ax" text-anchor="end">0.2</text><line x1="64" y1="120.0" x2="738" y2="120.0" class="gl"/><text x="54" y="124.0" class="ax" text-anchor="end">0.5</text><line x1="64" y1="74.0" x2="738" y2="74.0" class="gl"/><text x="54" y="78.0" class="ax" text-anchor="end">0.8</text><line x1="64" y1="28.0" x2="738" y2="28.0" class="gl"/><text x="54" y="32.0" class="ax" text-anchor="end">1.0</text><text x="64.0" y="230" class="ax" text-anchor="middle">0d</text><text x="136.2" y="230" class="ax" text-anchor="middle">45d</text><text x="256.6" y="230" class="ax" text-anchor="middle">120d</text><text x="449.1" y="230" class="ax" text-anchor="middle">240d</text><text x="641.7" y="230" class="ax" text-anchor="middle">360d</text><line x1="136.2" y1="28" x2="136.2" y2="212" class="hlx"/><text x="142.2" y="42" class="axk">45-day half-life</text></g>
+<path d="M 64.0 28.0 L 73.6 49.6 L 83.3 66.7 L 92.9 80.6 L 102.5 92.0 L 112.1 101.6 L 121.8 109.8 L 131.4 116.8 L 141.0 123.0 L 150.7 128.4 L 160.3 133.1 L 169.9 137.4 L 179.5 141.2 L 189.2 144.7 L 198.8 147.8 L 208.4 150.7 L 218.1 153.3 L 227.7 155.7 L 237.3 157.9 L 246.9 159.9 L 256.6 161.8 L 266.2 163.6 L 275.8 165.2 L 285.5 166.8 L 295.1 168.2 L 304.7 169.5 L 314.3 170.8 L 324.0 172.0 L 333.6 173.1 L 343.2 174.2 L 352.9 175.2 L 362.5 176.2 L 372.1 177.1 L 381.7 177.9 L 391.4 178.7 L 401.0 179.5 L 410.6 180.3 L 420.3 181.0 L 429.9 181.7 L 439.5 182.3 L 449.1 182.9 L 458.8 183.5 L 468.4 184.1 L 478.0 184.7 L 487.7 185.2 L 497.3 185.7 L 506.9 186.2 L 516.5 186.7 L 526.2 187.1 L 535.8 187.6 L 545.4 188.0 L 555.1 188.4 L 564.7 188.8 L 574.3 189.2 L 583.9 189.6 L 593.6 189.9 L 603.2 190.3 L 612.8 190.6 L 622.5 190.9 L 632.1 191.2 L 641.7 191.6 L 651.3 191.9 L 661.0 192.1 L 670.6 192.4 L 680.2 192.7 L 689.9 193.0 L 699.5 193.2 L 709.1 193.5 L 718.7 193.7 L 728.4 194.0 L 738.0 194.2" class="glowline" pathLength="100"/>
+<path d="M 64.0 28.0 L 73.6 49.6 L 83.3 66.7 L 92.9 80.6 L 102.5 92.0 L 112.1 101.6 L 121.8 109.8 L 131.4 116.8 L 141.0 123.0 L 150.7 128.4 L 160.3 133.1 L 169.9 137.4 L 179.5 141.2 L 189.2 144.7 L 198.8 147.8 L 208.4 150.7 L 218.1 153.3 L 227.7 155.7 L 237.3 157.9 L 246.9 159.9 L 256.6 161.8 L 266.2 163.6 L 275.8 165.2 L 285.5 166.8 L 295.1 168.2 L 304.7 169.5 L 314.3 170.8 L 324.0 172.0 L 333.6 173.1 L 343.2 174.2 L 352.9 175.2 L 362.5 176.2 L 372.1 177.1 L 381.7 177.9 L 391.4 178.7 L 401.0 179.5 L 410.6 180.3 L 420.3 181.0 L 429.9 181.7 L 439.5 182.3 L 449.1 182.9 L 458.8 183.5 L 468.4 184.1 L 478.0 184.7 L 487.7 185.2 L 497.3 185.7 L 506.9 186.2 L 516.5 186.7 L 526.2 187.1 L 535.8 187.6 L 545.4 188.0 L 555.1 188.4 L 564.7 188.8 L 574.3 189.2 L 583.9 189.6 L 593.6 189.9 L 603.2 190.3 L 612.8 190.6 L 622.5 190.9 L 632.1 191.2 L 641.7 191.6 L 651.3 191.9 L 661.0 192.1 L 670.6 192.4 L 680.2 192.7 L 689.9 193.0 L 699.5 193.2 L 709.1 193.5 L 718.7 193.7 L 728.4 194.0 L 738.0 194.2" class="line" pathLength="100"/>
+<circle cx="715.5" cy="193.6" r="7" fill="#118a5a" class="pt" style="animation-delay:1.10s"/><text x="715.5" y="180.6" class="ptl" fill="#118a5a" text-anchor="middle" style="animation-delay:1.20s">identity</text><circle cx="521.4" cy="187.0" r="7" fill="#118a5a" class="pt" style="animation-delay:1.23s"/><text x="521.4" y="174.0" class="ptl" fill="#118a5a" text-anchor="middle" style="animation-delay:1.33s">constraint</text><circle cx="84.9" cy="70.1" r="7" fill="#118a5a" class="pt" style="animation-delay:1.36s"/><text x="84.9" y="57.1" class="ptl" fill="#118a5a" text-anchor="middle" style="animation-delay:1.46s">decision</text><circle cx="246.9" cy="160.1" r="7" fill="#c07800" class="pt" style="animation-delay:1.49s"/><text x="246.9" y="147.1" class="ptl" fill="#c07800" text-anchor="middle" style="animation-delay:1.59s">preference</text><circle cx="606.4" cy="190.5" r="7" fill="#d81e2c" class="pt" style="animation-delay:1.62s"/><text x="606.4" y="177.5" class="ptl" fill="#d81e2c" text-anchor="middle" style="animation-delay:1.72s">fact</text><circle cx="368.9" cy="176.9" r="7" fill="#d81e2c" class="pt" style="animation-delay:1.75s"/><text x="368.9" y="163.9" class="ptl" fill="#d81e2c" text-anchor="middle" style="animation-delay:1.85s">todo</text></svg>
+  </section>
+  <section>
+    <div class="eyebrow">07</div><h2>Steps</h2>
+    <div class="steps" style="margin-top:16px"><div class="step"><div class="n"></div><div><h4>Build one input object</h4><p>Pick the mode and pass the conversation or the memory list inline as a single JSON object; set now to pin the reference instant.</p></div></div><div class="step"><div class="n"></div><div><h4>Split and screen</h4><p>Split into sentences, then mark greetings, transient state, questions and short fragments as ephemeral and SKIP them.</p></div></div><div class="step"><div class="n"></div><div><h4>Classify and score</h4><p>Assign one of six memory types and score the four-part rubric; anything below 0.35 is skipped.</p></div></div><div class="step"><div class="n"></div><div><h4>Compare with what is stored</h4><p>Score similarity against every existing memory and route the result to ADD, UPDATE, MERGE or SKIP.</p></div></div><div class="step"><div class="n"></div><div><h4>Read one JSON object</h4><p>A single object is printed to stdout: ok=true on success, ok=false with an error code otherwise, with matching exit codes.</p></div></div></div>
+  </section>
+  <section>
+    <div class="eyebrow">08</div><h2>Audience</h2>
+    <div class="who" style="margin-top:20px"><div><h4>Agent developers</h4><p>Adding long-term memory to a conversational agent and needing a write policy that can be explained and regression-tested.</p></div><div><h4>Memory store maintainers</h4><p>An existing store has grown with near-duplicates that must be merged without losing any fact.</p></div><div><h4>Teams with audit requirements</h4><p>Every memory has to trace back to a quote in the source; invented memories are not acceptable.</p></div><div><h4>Offline and air-gapped deployments</h4><p>Environments where outbound network calls and third-party API keys are not permitted.</p></div></div>
+  </section>
+  <div class="cta">
+    <h2>Start</h2><p>Hand the Skill package to Codex or Claude Code, say whether you want to extract, consolidate or forget, and it will build the input and call the runner. No keys and no network setup.</p>
+    <div class="meta"><div><b>MIT</b>License</div><div><b>Base Mainnet</b>Chain</div><div><b>Free</b>Price</div><div><b>Python 3</b>Runtime</div></div>
+  </div>
+  <p class="note" style="padding-bottom:40px">Every number on this page is parsed from real run output. No illustrative data is used, and each plotted point can be traced to the raw output in the cases above.</p>
+</div>
+</body>
+</html>

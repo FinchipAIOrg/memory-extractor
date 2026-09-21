@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Memory Extractor — From a Conversation to a Store</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--paper:#fbfaf7;
+--card:#ffffff;
+--ink:#11131a;
+--dim:#5b6472;
+--faint:#8a93a3;
+--line:#e3e7ee;
+--accent:#2f5cff;
+--accent2:#ff5a4d;
+--red:#d81e2c;
+--amber:#f6a623;
+--green:#118a5a;
+--codebg:#0f1218;
+--codefg:#e7ecf5;
+--rule:#11131a;
+--okbg:#e3f6ec;
+--okfg:#118a5a;
+--infbg:#e6efff;
+--inffg:#2f5cff;
+--wrnbg:#fff2dc;
+--wrnfg:#a66b00;
+--badbg:#ffe9e7;
+--badfg:#d81e2c;
+--sans:"Helvetica Neue",Helvetica,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;
+--serif:Georgia,"Iowan Old Style","Times New Roman","Songti SC",STSong,"Hiragino Mincho ProN",SimSun,serif;
+--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;}
+body{background:var(--paper);color:var(--ink);line-height:1.62;font-family:var(--sans);
+-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.wrap{max-width:980px;margin:0 auto;padding:0 22px}
+h1{font-family:var(--serif);font-weight:700;letter-spacing:-.018em;line-height:1.02;
+text-wrap:balance}
+h1 .u{white-space:nowrap}
+h1 .hl{position:relative;display:inline-block;z-index:1}
+h1 .hl::before{content:"";position:absolute;left:-.06em;right:-.06em;bottom:.04em;height:.34em;
+background:var(--accent2);opacity:.85;z-index:-1;transform-origin:left center;transform:scaleX(0);
+animation:swipe .72s cubic-bezier(.65,0,.35,1) .35s forwards;border-radius:2px}
+@keyframes swipe{to{transform:scaleX(1)}}
+h2{font-family:var(--serif);font-size:clamp(22px,3.2vw,31px);font-weight:700;
+letter-spacing:-.01em;margin-bottom:6px}
+h2 .u{white-space:nowrap}
+.eyebrow{font-size:11px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);margin-bottom:7px}
+.lead{color:var(--dim);max-width:720px;margin-bottom:20px;font-size:15.2px}
+.lbl{font-size:10.5px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin:16px 0 6px}
+.lbl:first-child{margin-top:0}
+.sub2{font-size:11.5px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin:26px 0 8px}
+.note{font-size:12.5px;color:var(--faint);margin-top:10px;line-height:1.75}
+.rsn{color:var(--faint);font-size:12.2px}
+.num{font-variant-numeric:tabular-nums;font-family:var(--mono)}
+pre{background:var(--codebg);color:var(--codefg);border-radius:10px;padding:14px 16px;overflow-x:auto;
+font-size:12.3px;line-height:1.55;font-family:var(--mono);white-space:pre}
+code{font-family:var(--mono);background:var(--line);color:var(--ink);border-radius:5px;padding:1px 6px;font-size:12.6px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.3px;margin-top:4px}
+th{text-align:left;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);
+border-bottom:2px solid var(--rule);padding:8px 9px;white-space:nowrap}
+td{padding:9px;border-bottom:1px solid var(--line);vertical-align:top}
+.op{font-weight:800;font-size:11.3px;letter-spacing:.06em;padding:3px 8px;border-radius:6px;white-space:nowrap;display:inline-block}
+.op-ADD,.op-KEEP,.op-PASS,.op-YES{background:var(--okbg);color:var(--okfg)}
+.op-UPDATE{background:var(--infbg);color:var(--inffg)}
+.op-MERGE,.op-COMPRESS,.op-WARN{background:var(--wrnbg);color:var(--wrnfg)}
+.op-SKIP,.op-DELETE,.op-FAIL,.op-NO{background:var(--badbg);color:var(--badfg)}
+.warn{border:2px dashed var(--amber);background:var(--wrnbg);border-radius:14px;padding:18px 20px;margin-top:18px}
+.warn h4{font-size:14.5px;font-weight:800;margin-bottom:6px;color:var(--wrnfg)}
+.warn p{font-size:13.8px;color:var(--dim)}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.3)}to{opacity:1;transform:none}}
+@keyframes growx{to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){
+ *{animation:none!important;transition:none!important}
+ *::before,*::after{animation:none!important}
+ h1 .hl::before{transform:scaleX(1)!important}
+}
+
+.wrap{max-width:900px}
+.top{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;font-size:10.5px;font-weight:800;
+letter-spacing:.2em;text-transform:uppercase;color:var(--faint);padding:26px 0 0}
+.top b{color:var(--accent2)}
+.hero{text-align:center;padding:34px 0 8px}
+.kick{display:inline-block;border:1.5px solid var(--accent);color:var(--accent);border-radius:999px;
+font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;padding:7px 16px;margin-bottom:24px}
+h1{font-size:clamp(38px,8vw,80px);margin:0 auto 20px;max-width:14em}
+.sub{font-size:17.5px;color:var(--dim);max-width:640px;margin:0 auto}
+/* trajectory chain: the hero motif */
+.trace{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;margin:36px 0 12px}
+.tn{width:70px;height:70px;border-radius:50%;border:2px solid var(--rule);background:var(--card);
+display:grid;place-items:center;font-size:27px;font-weight:800;font-family:var(--mono);
+position:relative;opacity:0;animation:pop .5s cubic-bezier(.34,1.56,.64,1) forwards}
+.tn i{position:absolute;bottom:-21px;font-style:normal;font-size:10px;font-weight:800;
+letter-spacing:.14em;text-transform:uppercase;color:var(--faint);white-space:nowrap}
+.tn.pk{border-color:var(--accent2);color:var(--accent2)}
+.tn.en{border-color:var(--accent);color:var(--accent)}
+.tar{width:26px;height:2px;background:var(--line);position:relative;
+transform-origin:left center;transform:scaleX(0);animation:growx .4s ease-out forwards}
+.tar::after{content:"";position:absolute;right:-1px;top:-3px;border-left:7px solid var(--line);
+border-top:4px solid transparent;border-bottom:4px solid transparent}
+.tcap{text-align:center;font-size:12.4px;color:var(--faint);margin-top:30px}
+/* timeline */
+.tl{position:relative;margin:54px 0 0;padding-left:56px}
+.tl::before{content:"";position:absolute;left:19px;top:6px;bottom:90px;width:2px;
+background:linear-gradient(180deg,var(--accent2),var(--accent) 58%,var(--line));border-radius:2px}
+section.ti{position:relative;padding:0 0 46px;border:none}
+.dot{position:absolute;left:-56px;top:-2px;width:40px;height:40px;border-radius:50%;
+background:var(--rule);color:var(--paper);display:grid;place-items:center;font-size:13px;font-weight:800;
+font-family:var(--mono);z-index:1}
+.dot::after{content:"";position:absolute;inset:-5px;border-radius:inherit;border:2px solid var(--accent);
+opacity:.55;animation:ping2 3s ease-out infinite}
+section.ti:nth-child(2) .dot::after{animation-delay:.4s}
+section.ti:nth-child(3) .dot::after{animation-delay:.8s}
+section.ti:nth-child(4) .dot::after{animation-delay:1.2s}
+section.ti:nth-child(5) .dot::after{animation-delay:1.6s}
+section.ti:nth-child(6) .dot::after{animation-delay:2s}
+.ti h2{margin-bottom:4px}
+.tag{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.12em;color:var(--accent);
+font-family:var(--mono);background:var(--infbg);border-radius:5px;padding:3px 9px;margin-left:10px;vertical-align:3px}
+.body{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-top:16px;
+animation:rise .6s cubic-bezier(.34,1.56,.64,1) both}
+.after{display:inline-block;margin-top:16px;font-size:11px;font-weight:800;letter-spacing:.14em;
+text-transform:uppercase;background:var(--okbg);color:var(--okfg);border-radius:999px;padding:6px 14px}
+.sumline{margin-top:14px;font-size:12.4px;color:var(--dim);font-weight:700;font-family:var(--mono);word-break:break-all}
+.tail{text-align:center;border-top:2px solid var(--rule);margin-top:10px;padding:44px 0 46px}
+.tail h2{margin-bottom:8px}
+.tail p{color:var(--dim);max-width:620px;margin:0 auto;font-size:15px}
+.tail .meta{display:flex;flex-wrap:wrap;gap:30px;justify-content:center;margin-top:26px;font-size:12.5px;color:var(--faint)}
+.tail .meta b{color:var(--accent2);display:block;font-size:15px;font-family:var(--mono)}
+@media (max-width:640px){
+ .tl{padding-left:40px}.tl::before{left:13px}.dot{left:-40px;width:28px;height:28px;font-size:11px}
+ .tn{width:56px;height:56px;font-size:21px}
+}
+@media (prefers-reduced-motion:reduce){
+ .tn{opacity:1!important}.tar{transform:scaleX(1)!important}.dot::after{display:none!important}
+}
+
+/* ---------- shared stage chrome ---------- */
+.stage{position:relative;overflow:hidden;border-radius:22px;background:var(--ink);
+padding:30px 26px 34px;box-shadow:0 26px 70px rgba(17,19,26,.22);isolation:isolate}
+.stage::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;
+background:repeating-linear-gradient(0deg,transparent 0 31px,rgba(255,255,255,.045) 31px 32px),
+repeating-linear-gradient(90deg,transparent 0 31px,rgba(255,255,255,.045) 31px 32px)}
+.stage .cap{position:relative;z-index:3;text-align:center;margin-top:22px;
+font-size:10.5px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.45)}
+.stage .eyecap{position:relative;z-index:3;font-size:10.5px;font-weight:800;letter-spacing:.18em;
+text-transform:uppercase;color:var(--accent2);margin-bottom:18px}
+.art{position:relative;z-index:2;background:var(--card);border-radius:18px;
+box-shadow:0 30px 70px rgba(0,0,0,.34),0 4px 0 rgba(0,0,0,.1);
+transform:perspective(1150px) rotateX(7deg) rotateY(-10deg) rotate(1.4deg);
+animation:breathe 9s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:perspective(1150px) rotateX(7deg) rotateY(-10deg) rotate(1.4deg)}
+50%{transform:perspective(1150px) rotateX(4deg) rotateY(-5deg) rotate(.4deg) translateY(-8px)}}
+.beam{position:absolute;left:6%;right:6%;height:3px;top:46%;z-index:4;border-radius:3px;
+background:var(--accent2);box-shadow:0 0 22px var(--accent2),0 0 44px var(--accent2);
+animation:scan 4.2s ease-in-out infinite;pointer-events:none}
+@keyframes scan{0%,100%{transform:translateY(-118px)}50%{transform:translateY(120px)}}
+/* ---------- 1. forgetting bench ---------- */
+.st-forget .art{padding:18px 16px}
+.mcard{display:flex;gap:10px;align-items:center;border:2px solid var(--ink);border-radius:11px;
+padding:10px 12px;margin-bottom:8px;font-size:12.4px;background:var(--card);position:relative}
+.mcard:last-child{margin-bottom:0}
+.mcard b{font-size:9.6px;font-weight:800;letter-spacing:.07em;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.mcard.k b{background:var(--okbg);color:var(--okfg)}
+.mcard.c b{background:var(--wrnbg);color:var(--wrnfg)}
+.mcard.d b{background:var(--badbg);color:var(--badfg)}
+.mcard.d{border-style:dashed;animation:drop 4.2s ease-in-out infinite}
+.mcard.c{animation:dim 4.2s ease-in-out infinite}
+.mcard.k{animation:flash 4.2s ease-in-out infinite}
+.mcard.d:nth-of-type(4){animation-delay:.18s}
+@keyframes drop{0%,44%{opacity:1;transform:none}62%{opacity:.08;transform:translateX(38px) rotate(2deg)}
+86%,100%{opacity:1;transform:none}}
+@keyframes dim{0%,44%{opacity:1}62%{opacity:.42}86%,100%{opacity:1}}
+@keyframes flash{0%,40%,70%,100%{box-shadow:none}52%{box-shadow:0 0 0 4px var(--okbg)}}
+/* ---------- 2. verdict bench ---------- */
+.st-verdict{display:grid;grid-template-columns:1fr 132px;gap:20px;align-items:center}
+.st-verdict .art{padding:0;overflow:hidden;background:var(--codebg)}
+.tbar{display:flex;gap:6px;align-items:center;padding:9px 13px;background:rgba(255,255,255,.06)}
+.tbar i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.22)}
+.tbar span{margin-left:8px;font-size:10.5px;font-family:var(--mono);color:rgba(255,255,255,.5)}
+.tcode{position:relative;padding:14px 15px;font-family:var(--mono);font-size:11.4px;line-height:1.85;
+color:var(--codefg);white-space:pre;overflow:hidden}
+.tcode .k{color:var(--accent2)}
+.tcode .v{color:rgba(255,255,255,.55)}
+.linehl{position:absolute;left:0;right:0;height:21px;top:14px;background:rgba(255,255,255,.1);
+border-left:3px solid var(--accent2);animation:stepdown 8s steps(7) infinite;pointer-events:none}
+@keyframes stepdown{to{transform:translateY(147px)}}
+.stamps{position:relative;z-index:2;height:118px}
+.stamp{position:absolute;left:0;right:0;text-align:center;font-size:13.5px;font-weight:800;
+letter-spacing:.1em;padding:11px 0;border-radius:11px;opacity:0;
+transform:rotate(-8deg);animation:stamp 8s ease-in-out infinite}
+.stamp.s1{background:var(--okbg);color:var(--okfg);top:0}
+.stamp.s2{background:var(--infbg);color:var(--inffg);top:0;animation-delay:2s}
+.stamp.s3{background:var(--wrnbg);color:var(--wrnfg);top:0;animation-delay:4s}
+.stamp.s4{background:var(--badbg);color:var(--badfg);top:0;animation-delay:6s}
+@keyframes stamp{0%{opacity:0;transform:scale(1.7) rotate(-14deg)}
+5%{opacity:1;transform:scale(.92) rotate(-8deg)}9%{transform:scale(1) rotate(-8deg)}
+24%{opacity:1}26%,100%{opacity:0;transform:scale(1) rotate(-8deg)}}
+.stampRing{position:absolute;left:50%;top:22px;width:34px;height:34px;margin-left:-17px;border-radius:50%;
+border:2px solid var(--accent2);animation:ring 2s ease-out infinite;pointer-events:none}
+@keyframes ring{0%{transform:scale(.4);opacity:.8}100%{transform:scale(3.4);opacity:0}}
+/* ---------- 3. rerun rig ---------- */
+.st-rerun .art{padding:16px 15px}
+.rrow{display:flex;gap:10px;align-items:center;font-size:11.6px;padding:8px 2px;
+border-bottom:1px solid var(--line)}
+.rrow:last-child{border-bottom:none}
+.rcase{font-family:var(--mono);font-weight:800;color:var(--ink)}
+.rx{font-size:9.8px;font-weight:800;letter-spacing:.1em;color:var(--faint)}
+.rhash{margin-left:auto;font-family:var(--mono);font-size:10.4px;color:var(--faint)}
+.tick{flex:none;width:17px;height:17px}
+.tick path{fill:none;stroke:var(--okfg);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;
+stroke-dasharray:22;stroke-dashoffset:22;animation:drawtick 4.2s ease-out infinite}
+@keyframes drawtick{0%,30%{stroke-dashoffset:22}48%,92%{stroke-dashoffset:0}100%{stroke-dashoffset:22}}
+.odo{display:inline-flex;height:1.15em;overflow:hidden;vertical-align:-.16em;line-height:1.15}
+.odo i{display:block;font-style:normal;animation:roll 4.2s cubic-bezier(.6,0,.2,1) infinite}
+@keyframes roll{0%,16%{transform:translateY(0)}24%,40%{transform:translateY(-1.15em)}
+48%,64%{transform:translateY(-2.3em)}72%,88%{transform:translateY(-3.45em)}96%,100%{transform:translateY(-4.6em)}}
+/* ---------- 4. round carousel ---------- */
+.st-rounds .fan{position:relative;z-index:2;display:flex;justify-content:center;align-items:flex-end;
+gap:10px;padding:16px 0 8px;perspective:1100px}
+.fcard{width:104px;background:var(--card);border-radius:13px;padding:14px 10px;text-align:center;
+box-shadow:0 18px 44px rgba(0,0,0,.3);animation:lift 7.5s ease-in-out infinite}
+.fcard:nth-child(1){transform:rotate(-7deg)}
+.fcard:nth-child(2){transform:rotate(-3.5deg)}
+.fcard:nth-child(3){transform:rotate(0deg)}
+.fcard:nth-child(4){transform:rotate(3.5deg)}
+.fcard:nth-child(5){transform:rotate(7deg)}
+.fcard:nth-child(2){animation-delay:1.5s}.fcard:nth-child(3){animation-delay:3s}
+.fcard:nth-child(4){animation-delay:4.5s}.fcard:nth-child(5){animation-delay:6s}
+@keyframes lift{0%,14%,100%{transform:translateY(0) scale(1);box-shadow:0 18px 44px rgba(0,0,0,.3)}
+6%{transform:translateY(-16px) scale(1.06);box-shadow:0 30px 60px rgba(0,0,0,.4)}}
+.fno{font-size:9.6px;font-weight:800;letter-spacing:.16em;color:var(--faint)}
+.flab{font-size:12.4px;font-weight:800;margin:5px 0 8px}
+.fcnt{font-size:25px;font-weight:800;font-family:var(--mono);color:var(--accent);line-height:1}
+.fcard.pk .fcnt{color:var(--accent2)}
+.spot{position:absolute;top:0;bottom:0;width:150px;z-index:1;pointer-events:none;border-radius:50%;
+background:radial-gradient(closest-side,rgba(255,255,255,.14),transparent);
+animation:travel 7.5s ease-in-out infinite}
+@keyframes travel{0%{left:2%}50%{left:76%}100%{left:2%}}
+.farrow{align-self:center;color:rgba(255,255,255,.3);font-size:15px;font-weight:800;padding-bottom:26px}
+/* ---------- table row reveal, used on every page ---------- */
+tbody tr{animation:rowin .5s ease-out both}
+tbody tr:nth-child(1){animation-delay:.02s}tbody tr:nth-child(2){animation-delay:.06s}
+tbody tr:nth-child(3){animation-delay:.1s}tbody tr:nth-child(4){animation-delay:.14s}
+tbody tr:nth-child(5){animation-delay:.18s}tbody tr:nth-child(6){animation-delay:.22s}
+tbody tr:nth-child(7){animation-delay:.26s}tbody tr:nth-child(n+8){animation-delay:.3s}
+@keyframes rowin{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+/* ---------- progress meter ---------- */
+.meters{display:grid;gap:11px;margin-top:14px}
+.meter{display:grid;grid-template-columns:132px 1fr 56px;gap:12px;align-items:center;font-size:12.4px}
+.meter .mn{font-weight:700;color:var(--dim)}
+.meter .mt{height:9px;border-radius:9px;background:var(--line);overflow:hidden}
+.meter .mf{display:block;height:100%;border-radius:9px;background:var(--accent);
+transform-origin:left center;transform:scaleX(0);animation:fill 1.1s cubic-bezier(.34,1.3,.64,1) .2s forwards}
+.meter.full .mf{background:var(--okfg)}
+.meter .mv{text-align:right;font-weight:800;font-family:var(--mono);font-variant-numeric:tabular-nums}
+@keyframes fill{to{transform:scaleX(var(--p))}}
+@media (max-width:640px){
+ .st-verdict{grid-template-columns:1fr}
+ .stamps{height:58px}
+ .fcard{width:66px;padding:10px 6px}.fcnt{font-size:19px}
+ .meter{grid-template-columns:96px 1fr 48px}
+}
+@media (prefers-reduced-motion:reduce){
+ .art,.mcard,.stamp,.fcard,.odo i,tbody tr{animation:none!important;opacity:1!important;transform:none!important}
+ .art{transform:none!important}
+ .beam,.linehl,.spot,.stampRing{display:none!important}
+ .tick path{stroke-dashoffset:0!important;animation:none!important}
+ .meter .mf{transform:scaleX(var(--p))!important;animation:none!important}
+ .fcard:nth-child(n){transform:none!important}
+}
+
+.chart{width:100%;height:auto;display:block;margin:14px 0 6px;overflow:visible}
+.gl{stroke:var(--line);stroke-width:1}
+.ax{font-size:11px;fill:var(--faint);font-weight:600}
+.axk{font-size:10.5px;fill:var(--faint);font-weight:800;letter-spacing:.09em;text-transform:uppercase}
+.line{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;
+stroke-dasharray:100;stroke-dashoffset:100;animation:draw 1.7s ease-out forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.glowline{fill:none;stroke:var(--accent);stroke-width:8;opacity:.18;stroke-linecap:round;
+stroke-dasharray:8 18;animation:ants 2.4s linear infinite}
+@keyframes ants{to{stroke-dashoffset:-52}}
+.pt{fill:var(--accent);opacity:0;animation:pop .45s cubic-bezier(.34,1.56,.64,1) forwards}
+.ptl{font-size:10.5px;font-weight:800;fill:var(--ink);opacity:0;animation:pop .45s ease-out forwards}
+.bar{transform-origin:left center;transform-box:fill-box;transform:scaleX(0);
+animation:growx .75s cubic-bezier(.34,1.56,.64,1) forwards}
+.bl{font-size:12.4px;font-weight:800;fill:var(--ink)}
+.bv{font-size:11px;font-weight:800;letter-spacing:.04em}
+.bt{font-size:12px;font-weight:800;fill:var(--dim);font-variant-numeric:tabular-nums}
+.cfWrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;margin-top:18px}
+.cfBox{border:2px solid var(--rule);border-radius:14px;overflow:hidden;background:var(--card)}
+.cfHd{background:var(--rule);color:var(--paper);font-size:10.5px;font-weight:800;letter-spacing:.18em;
+text-transform:uppercase;padding:9px 14px}
+.cfGrid{display:grid;grid-template-columns:1fr 1fr}
+.cf{padding:15px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);
+opacity:0;animation:pop .5s cubic-bezier(.34,1.56,.64,1) forwards}
+.cf:nth-child(2n){border-right:none}
+.cf.ok{background:var(--okbg)}.cf.bad{background:var(--badbg)}
+.cfn{font-size:26px;font-weight:800;line-height:1}
+.cf.ok .cfn{color:var(--okfg)}.cf.bad .cfn{color:var(--badfg)}
+.cfl{font-size:11.4px;color:var(--dim);font-weight:700;margin-top:3px}
+.cfFoot{padding:10px 14px;font-size:12.2px;color:var(--dim);font-weight:700;font-variant-numeric:tabular-nums}
+.conn{stroke:var(--line);stroke-width:2}
+.ants{stroke:var(--accent);stroke-width:2.5;stroke-dasharray:6 10;animation:march 1.1s linear infinite}
+@keyframes march{to{stroke-dashoffset:-32}}
+.arw{fill:var(--accent)}
+.nd{opacity:0;animation:pop .55s cubic-bezier(.34,1.56,.64,1) forwards}
+.nc{fill:var(--rule)}
+.ring{fill:none;stroke:var(--accent);stroke-width:2;opacity:.6;transform-origin:center;
+transform-box:fill-box;animation:ping2 2.6s ease-out infinite}
+@keyframes ping2{0%{transform:scale(.8);opacity:.75}100%{transform:scale(1.65);opacity:0}}
+.nn{fill:var(--paper);font-size:15px;font-weight:800}
+.nt{font-size:12.4px;font-weight:800;fill:var(--ink)}
+.ns{font-size:11px;fill:var(--faint);font-weight:600}
+.zn{transform-origin:left center;transform-box:fill-box;transform:scaleX(0);
+animation:growx .7s cubic-bezier(.34,1.56,.64,1) forwards}
+.zl{font-size:11.4px;font-weight:800;letter-spacing:.08em}
+.mk{opacity:0;animation:pop .5s cubic-bezier(.34,1.56,.64,1) forwards}
+.mkl{font-size:12px;font-weight:800}
+@media (prefers-reduced-motion:reduce){
+ .line{stroke-dashoffset:0!important;animation:none!important}
+ .glowline{display:none!important}
+ .pt,.ptl,.cf,.nd,.mk{opacity:1!important;animation:none!important}
+ .bar,.zn{transform:scaleX(1)!important;animation:none!important}
+ .ants,.ring{animation:none!important}
+ .ring{display:none!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="top"><b>Finch Skill</b><span>Memory Extractor</span><span>Showcase · every round executed</span></div><div class="hero"><span class="kick">Five rounds, nothing edited</span><h1><span class="u">From a conversation</span> <span class="u"><span class="hl">to a store</span></span></h1><p class="sub">Starting from an empty store: extract once, feed the same conversation back in, bring in a new one, consolidate, then forget five months later. All five calls are below exactly as they came out. The Chinese and English runs were done separately and ended on the same count.</p></div><div class="stage st-rounds"><div class="eyecap">Five rounds, nothing edited</div><div class="spot"></div><div class="fan"><div class="fcard"><div class="fno">R1</div><div class="flab">Extract</div><div class="fcnt">4</div></div><span class="farrow">&rsaquo;</span><div class="fcard"><div class="fno">R2</div><div class="flab">Replay</div><div class="fcnt">4</div></div><span class="farrow">&rsaquo;</span><div class="fcard pk"><div class="fno">R3</div><div class="flab">Refine</div><div class="fcnt">7</div></div><span class="farrow">&rsaquo;</span><div class="fcard"><div class="fno">R4</div><div class="flab">Consolidate</div><div class="fcnt">6</div></div><span class="farrow">&rsaquo;</span><div class="fcard"><div class="fno">R5</div><div class="flab">Forget</div><div class="fcnt">5</div></div></div><div class="cap">Store size by round</div></div><div class="tl"><section class="ti"><div class="dot">01</div><h2>Opening<span class="tag">mode=extract</span></h2><p class="lead">An ordinary work conversation: it opens with small talk, carries an identity, a decision, a constraint and a fact in the middle, and ends on a question. The store is empty at this point.</p><div class="body"><pre>{
+  &quot;mode&quot;: &quot;extract&quot;,
+  &quot;now&quot;: &quot;2026-01-01T00:00:00Z&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Good morning, let me sync you on this week.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;assistant&quot;,
+      &quot;content&quot;: &quot;Sure.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;I am a backend engineer on the payments team and I own the settlement path.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;We decided that new services must standardise on PostgreSQL 16.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Connecting to the production database directly is forbidden; everything goes through the proxy.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;The settlement window is the third business day of each month.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;When will the endpoint be ready?&quot;
+    }
+  ]
+}</pre></div></section>
+<section class="ti"><div class="dot">02</div><h2>First pass<span class="tag">mode=extract</span></h2><p class="lead">Of seven sentences, three — the greeting, the acknowledgement and the question — are classified as ephemeral and skipped. The other four are typed, scored and stored. The salience figure is the weighted result of four sub-scores, not a number picked by hand.</p><div class="body"><div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;extract&quot;,
+  &quot;now&quot;: &quot;2026-01-01T00:00:00Z&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Good morning, let me sync you on this week.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;assistant&quot;,
+      &quot;content&quot;: &quot;Sure.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;I am a backend engineer on the payments team and I own the settlement path.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;We decided that new services must standardise on PostgreSQL 16.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Connecting to the production database directly is forbidden; everything goes through the proxy.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;The settlement window is the third business day of each month.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;When will the endpoint be ready?&quot;
+    }
+  ]
+}</pre><div class="lbl">Output / Result</div><div class="tw"><table><thead><tr><th>Verdict</th><th>Type</th><th>Score</th><th>Memory</th><th>Reason</th></tr></thead><tbody><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.000</span></td><td>Good morning, let me sync you on this week.</td><td><span class="rsn">ephemeral: greeting / acknowledgement</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.000</span></td><td>Sure.</td><td><span class="rsn">ephemeral: greeting / acknowledgement</span></td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>identity</td><td><span class="num">0.833</span></td><td>I am a backend engineer on the payments team and I own the settlement path.</td><td><span class="rsn">new durable identity (best existing similarity 0.00 &lt; 0.55)</span></td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>decision</td><td><span class="num">0.848</span></td><td>We decided that new services must standardise on PostgreSQL 16.</td><td><span class="rsn">new durable decision (best existing similarity 0.16 &lt; 0.55)</span></td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>constraint</td><td><span class="num">0.712</span></td><td>Connecting to the production database directly is forbidden; everything goes through the proxy.</td><td><span class="rsn">new durable constraint (best existing similarity 0.15 &lt; 0.55)</span></td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>fact</td><td><span class="num">0.457</span></td><td>The settlement window is the third business day of each month.</td><td><span class="rsn">new durable fact (best existing similarity 0.18 &lt; 0.55)</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.000</span></td><td>When will the endpoint be ready?</td><td><span class="rsn">ephemeral: a question, not an assertion to remember</span></td></tr></tbody></table></div><div class="after">4 stored</div></div></section>
+<section class="ti"><div class="dot">03</div><h2>Replay<span class="tag">mode=extract</span></h2><p class="lead">The four memories from the previous round are passed back as existing_memories and the same conversation is replayed. All seven candidates come back SKIP and nothing is added — this is why a repeated conversation cannot inflate the store.</p><div class="body"><div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;extract&quot;,
+  &quot;now&quot;: &quot;2026-01-01T00:00:00Z&quot;,
+  &quot;existing_memories&quot;: &quot;&lt;7 stored memories&gt;&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Good morning, let me sync you on this week.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;assistant&quot;,
+      &quot;content&quot;: &quot;Sure.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;I am a backend engineer on the payments team and I own the settlement path.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;We decided that new services must standardise on PostgreSQL 16.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Connecting to the production database directly is forbidden; everything goes through the proxy.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;The settlement window is the third business day of each month.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;When will the endpoint be ready?&quot;
+    }
+  ]
+}</pre><div class="lbl">Output / Result</div><div class="tw"><table><thead><tr><th>Verdict</th><th>Type</th><th>Score</th><th>Memory</th><th>Reason</th></tr></thead><tbody><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.000</span></td><td>Good morning, let me sync you on this week.</td><td><span class="rsn">ephemeral: greeting / acknowledgement</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.000</span></td><td>Sure.</td><td><span class="rsn">ephemeral: greeting / acknowledgement</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>identity</td><td><span class="num">0.833</span></td><td>I am a backend engineer on the payments team and I own the settlement path.</td><td><span class="rsn">duplicate of m_c55c48a021 (similarity 1.00 &gt;= 0.9)</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>decision</td><td><span class="num">0.848</span></td><td>We decided that new services must standardise on PostgreSQL 16.</td><td><span class="rsn">duplicate of m_27eea4404f (similarity 1.00 &gt;= 0.9)</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>constraint</td><td><span class="num">0.712</span></td><td>Connecting to the production database directly is forbidden; everything goes through the proxy.</td><td><span class="rsn">duplicate of m_5876763328 (similarity 1.00 &gt;= 0.9)</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.457</span></td><td>The settlement window is the third business day of each month.</td><td><span class="rsn">duplicate of m_507fc95cec (similarity 1.00 &gt;= 0.9)</span></td></tr><tr><td><span class="op op-SKIP">SKIP</span></td><td>fact</td><td><span class="num">0.000</span></td><td>When will the endpoint be ready?</td><td><span class="rsn">ephemeral: a question, not an assertion to remember</span></td></tr></tbody></table></div><div class="after">4 stored</div></div></section>
+<section class="ti"><div class="dot">04</div><h2>Refine<span class="tag">mode=extract</span></h2><p class="lead">A new conversation: one verbatim repeat, one statement with a condition added, two rewordings, one genuinely new fact. All four verdicts appear in a single call, each carrying which stored memory it was compared against and which band the similarity fell into.</p><div class="body"><div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;extract&quot;,
+  &quot;now&quot;: &quot;2026-01-01T00:00:00Z&quot;,
+  &quot;existing_memories&quot;: &quot;&lt;4 stored memories&gt;&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;Connecting to the production database directly is forbidden; everything goes through the proxy.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;The settlement window is the third business day of each month, excluding holidays.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;We decided that new services will, basically, standardise on the PostgreSQL 16 database version rather than the old one.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;It is, generally speaking, absolutely forbidden to connect to the production database directly; everything really has to go through the proxy.&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;The canary stage starts at 5% of traffic.&quot;
+    }
+  ]
+}</pre><div class="lbl">Output / Result</div><div class="tw"><table><thead><tr><th>Verdict</th><th>Type</th><th>Score</th><th>Memory</th><th>Reason</th></tr></thead><tbody><tr><td><span class="op op-SKIP">SKIP</span></td><td>constraint</td><td><span class="num">0.712</span></td><td>Connecting to the production database directly is forbidden; everything goes through the proxy.</td><td><span class="rsn">duplicate of m_5876763328 (similarity 1.00 &gt;= 0.9)</span></td></tr><tr><td><span class="op op-UPDATE">UPDATE</span></td><td>fact</td><td><span class="num">0.520</span></td><td>The settlement window is the third business day of each month, excluding holidays.</td><td><span class="rsn">refines m_507fc95cec (similarity 0.81 in [0.72, 0.9), same type)</span></td></tr><tr><td><span class="op op-MERGE">MERGE</span></td><td>decision</td><td><span class="num">0.910</span></td><td>We decided that new services will standardise on the PostgreSQL 16 database version rather than the old one.</td><td><span class="rsn">related to m_27eea4404f (similarity 0.63 in [0.55, 0.72), same type)</span></td></tr><tr><td><span class="op op-MERGE">MERGE</span></td><td>constraint</td><td><span class="num">0.712</span></td><td>It is, generally speaking, absolutely forbidden to connect to the production database directly; everything has to go through the proxy.</td><td><span class="rsn">related to m_5876763328 (similarity 0.62 in [0.55, 0.72), same type)</span></td></tr><tr><td><span class="op op-ADD">ADD</span></td><td>fact</td><td><span class="num">0.520</span></td><td>The canary stage starts at 5% of traffic.</td><td><span class="rsn">new durable fact (best existing similarity 0.21 &lt; 0.55)</span></td></tr></tbody></table></div><div class="lbl">Where this round’s four verdicts landed</div><svg viewBox="0 0 760 130" class="chart" role="img" aria-label="Round three verdicts on the similarity bands"><rect x="64.0" y="62" width="370.7" height="26" opacity=".17" class="zn" style="fill:var(--green);animation-delay:0.0s"/><rect x="64.0" y="62" width="370.7" height="26" fill="none" stroke-width="2" style="stroke:var(--green)"/><text x="249.4" y="80" class="zl" text-anchor="middle" style="fill:var(--green)">ADD</text><rect x="434.7" y="62" width="114.6" height="26" opacity=".17" class="zn" style="fill:var(--amber);animation-delay:0.1s"/><rect x="434.7" y="62" width="114.6" height="26" fill="none" stroke-width="2" style="stroke:var(--amber)"/><text x="492.0" y="80" class="zl" text-anchor="middle" style="fill:var(--amber)">MERGE</text><rect x="549.3" y="62" width="121.3" height="26" opacity=".17" class="zn" style="fill:var(--accent);animation-delay:0.2s"/><rect x="549.3" y="62" width="121.3" height="26" fill="none" stroke-width="2" style="stroke:var(--accent)"/><text x="609.9" y="80" class="zl" text-anchor="middle" style="fill:var(--accent)">UPDATE</text><rect x="670.6" y="62" width="67.4" height="26" opacity=".17" class="zn" style="fill:var(--red);animation-delay:0.3s"/><rect x="670.6" y="62" width="67.4" height="26" fill="none" stroke-width="2" style="stroke:var(--red)"/><text x="704.3" y="80" class="zl" text-anchor="middle" style="fill:var(--red)">SKIP</text><text x="64.0" y="106" class="ax" text-anchor="middle">0</text><text x="434.7" y="106" class="ax" text-anchor="middle">0.55</text><text x="549.3" y="106" class="ax" text-anchor="middle">0.72</text><text x="670.6" y="106" class="ax" text-anchor="middle">0.9</text><text x="738.0" y="106" class="ax" text-anchor="middle">1</text><g class="mk" style="animation-delay:0.60s"><line x1="205.5" y1="54" x2="205.5" y2="92" stroke-width="2.5" style="stroke:var(--green)"/><circle cx="205.5" cy="50" r="5" style="fill:var(--green)"/><text x="205.5" y="40" class="mkl" text-anchor="middle" style="fill:var(--green)">ADD 0.21</text></g><g class="mk" style="animation-delay:0.76s"><line x1="481.9" y1="54" x2="481.9" y2="92" stroke-width="2.5" style="stroke:var(--amber)"/><circle cx="481.9" cy="50" r="5" style="fill:var(--amber)"/><text x="481.9" y="40" class="mkl" text-anchor="middle" style="fill:var(--amber)">MERGE 0.62</text></g><g class="mk" style="animation-delay:0.92s"><line x1="488.6" y1="54" x2="488.6" y2="92" stroke-width="2.5" style="stroke:var(--amber)"/><circle cx="488.6" cy="50" r="5" style="fill:var(--amber)"/><text x="488.6" y="40" class="mkl" text-anchor="middle" style="fill:var(--amber)">MERGE 0.63</text></g><g class="mk" style="animation-delay:1.08s"><line x1="609.9" y1="54" x2="609.9" y2="92" stroke-width="2.5" style="stroke:var(--accent)"/><circle cx="609.9" cy="50" r="5" style="fill:var(--accent)"/><text x="609.9" y="40" class="mkl" text-anchor="middle" style="fill:var(--accent)">UPDATE 0.81</text></g><g class="mk" style="animation-delay:1.24s"><line x1="738.0" y1="54" x2="738.0" y2="92" stroke-width="2.5" style="stroke:var(--red)"/><circle cx="738.0" cy="50" r="5" style="fill:var(--red)"/><text x="738.0" y="40" class="mkl" text-anchor="middle" style="fill:var(--red)">SKIP 1.00</text></g></svg><div class="after">7 stored</div></div></section>
+<section class="ti"><div class="dot">05</div><h2>Consolidate<span class="tag">mode=consolidate</span></h2><p class="lead">With the store at seven, consolidation runs once. The two decisions about the database version become one; the other six stay in clusters of their own — not because they cannot merge, but because merging them would drop a hard fact.</p><div class="body"><div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;consolidate&quot;,
+  &quot;memories&quot;: [
+    {
+      &quot;id&quot;: &quot;m_c55c48a021&quot;,
+      &quot;type&quot;: &quot;identity&quot;,
+      &quot;text&quot;: &quot;I am a backend engineer on the payments team and I own the settlement path.&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_27eea4404f&quot;,
+      &quot;type&quot;: &quot;decision&quot;,
+      &quot;text&quot;: &quot;We decided that new services must standardise on PostgreSQL 16.&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_5876763328&quot;,
+      &quot;type&quot;: &quot;constraint&quot;,
+      &quot;text&quot;: &quot;Connecting to the production database directly is forbidden; everything goes through the proxy.&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_507fc95cec&quot;,
+      &quot;type&quot;: &quot;fact&quot;,
+      &quot;text&quot;: &quot;The settlement window is the third business day of each month, excluding holidays.&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_568b2193ef&quot;,
+      &quot;type&quot;: &quot;decision&quot;,
+      &quot;text&quot;: &quot;We decided that new services will standardise on the PostgreSQL 16 database version rather than the old one.&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_0c381df8ad&quot;,
+      &quot;type&quot;: &quot;constraint&quot;,
+      &quot;text&quot;: &quot;It is, generally speaking, absolutely forbidden to connect to the production database directly; everything has to go through the proxy.&quot;
+    },
+    {
+      &quot;id&quot;: &quot;m_856ef64363&quot;,
+      &quot;type&quot;: &quot;fact&quot;,
+      &quot;text&quot;: &quot;The canary stage starts at 5% of traffic.&quot;
+    }
+  ]
+}</pre><div class="lbl">Output / Result</div><div class="tw"><table><thead><tr><th>Members</th><th>Canonical form</th><th>Chars</th></tr></thead><tbody><tr><td><code>m_c55c48a021</code></td><td>I am a backend engineer on the payments team and I own the settlement path.</td><td><span class="num">75 → 75</span></td></tr><tr><td><code>m_27eea4404f</code>, <code>m_568b2193ef</code></td><td>We decided that new services will standardise on the PostgreSQL 16 database version rather than the old one.</td><td><span class="num">171 → 108</span></td></tr><tr><td><code>m_5876763328</code></td><td>Connecting to the production database directly is forbidden; everything goes through the proxy.</td><td><span class="num">95 → 95</span></td></tr><tr><td><code>m_507fc95cec</code></td><td>The settlement window is the third business day of each month, excluding holidays.</td><td><span class="num">82 → 82</span></td></tr><tr><td><code>m_0c381df8ad</code></td><td>It is, generally speaking, absolutely forbidden to connect to the production database directly; everything has to go through the proxy.</td><td><span class="num">135 → 135</span></td></tr><tr><td><code>m_856ef64363</code></td><td>The canary stage starts at 5% of traffic.</td><td><span class="num">41 → 41</span></td></tr></tbody></table></div><div class="sumline">{&quot;in&quot;: 7, &quot;out&quot;: 6, &quot;chars_in&quot;: 599, &quot;chars_out&quot;: 536, &quot;chars_saved&quot;: 63, &quot;compression_ratio&quot;: 0.895}</div><div class="after">6 stored</div></div></section>
+<section class="ti"><div class="dot">06</div><h2>Forget<span class="tag">mode=forget</span></h2><p class="lead">Time moves five months forward and each memory carries its usage record. Value, recency and frequency are weighted into one score, which the type floors and an explicit TTL can then override.</p><div class="body"><div class="lbl">Input (Prompt)</div><pre>{
+  &quot;mode&quot;: &quot;forget&quot;,
+  &quot;now&quot;: &quot;2026-06-01T00:00:00Z&quot;,
+  &quot;memories&quot;: [
+    {
+      &quot;id&quot;: &quot;m_c55c48a021&quot;,
+      &quot;type&quot;: &quot;identity&quot;,
+      &quot;salience&quot;: 0.6,
+      &quot;last_used_at&quot;: &quot;2026-05-28&quot;,
+      &quot;use_count&quot;: 22
+    },
+    {
+      &quot;id&quot;: &quot;m_27eea4404f&quot;,
+      &quot;type&quot;: &quot;decision&quot;,
+      &quot;salience&quot;: 0.6,
+      &quot;last_used_at&quot;: &quot;2026-04-02&quot;,
+      &quot;use_count&quot;: 6
+    },
+    {
+      &quot;id&quot;: &quot;m_5876763328&quot;,
+      &quot;type&quot;: &quot;constraint&quot;,
+      &quot;salience&quot;: 0.6,
+      &quot;last_used_at&quot;: &quot;2026-05-20&quot;,
+      &quot;use_count&quot;: 14
+    },
+    {
+      &quot;id&quot;: &quot;m_507fc95cec&quot;,
+      &quot;type&quot;: &quot;fact&quot;,
+      &quot;salience&quot;: 0.6,
+      &quot;last_used_at&quot;: &quot;2026-01-04&quot;,
+      &quot;use_count&quot;: 1
+    },
+    {
+      &quot;id&quot;: &quot;m_0c381df8ad&quot;,
+      &quot;type&quot;: &quot;constraint&quot;,
+      &quot;salience&quot;: 0.6,
+      &quot;last_used_at&quot;: &quot;2026-05-20&quot;,
+      &quot;use_count&quot;: 14
+    },
+    {
+      &quot;id&quot;: &quot;m_856ef64363&quot;,
+      &quot;type&quot;: &quot;fact&quot;,
+      &quot;salience&quot;: 0.6,
+      &quot;last_used_at&quot;: &quot;2026-02-12&quot;,
+      &quot;use_count&quot;: 1,
+      &quot;ttl_days&quot;: 60
+    }
+  ]
+}</pre><div class="lbl">Output / Result</div><div class="tw"><table><thead><tr><th>Action</th><th>Score</th><th>Memory</th><th>Deciding reason</th></tr></thead><tbody><tr><td><span class="op op-KEEP">KEEP</span></td><td><span class="num">0.795</span></td><td>I am a backend engineer on the payments team and I own the settlement path.</td><td><span class="rsn">score 0.795 &gt;= 0.55 -&gt; KEEP</span></td></tr><tr><td><span class="op op-KEEP">KEEP</span></td><td><span class="num">0.560</span></td><td>We decided that new services will standardise on the PostgreSQL 16 database version rather than the old one.</td><td><span class="rsn">score 0.560 &gt;= 0.55 -&gt; KEEP</span></td></tr><tr><td><span class="op op-KEEP">KEEP</span></td><td><span class="num">0.733</span></td><td>Connecting to the production database directly is forbidden; everything goes through the proxy.</td><td><span class="rsn">score 0.733 &gt;= 0.55 -&gt; KEEP</span></td></tr><tr><td><span class="op op-COMPRESS">COMPRESS</span></td><td><span class="num">0.367</span></td><td>The settlement window is the third business day of each month, excluding holidays.</td><td><span class="rsn">score 0.367 in [0.3, 0.55) -&gt; COMPRESS</span></td></tr><tr><td><span class="op op-KEEP">KEEP</span></td><td><span class="num">0.733</span></td><td>It is, generally speaking, absolutely forbidden to connect to the production database directly; everything has to go through the proxy.</td><td><span class="rsn">score 0.733 &gt;= 0.55 -&gt; KEEP</span></td></tr><tr><td><span class="op op-DELETE">DELETE</span></td><td><span class="num">0.387</span></td><td>The canary stage starts at 5% of traffic.</td><td><span class="rsn">explicit ttl_days=60 exceeded (age 110d) -&gt; DELETE, overrides type floor</span></td></tr></tbody></table></div><div class="sumline">{&quot;total&quot;: 6, &quot;keep&quot;: 4, &quot;compress&quot;: 1, &quot;delete&quot;: 1, &quot;bytes_reclaimed_estimate&quot;: 41}</div><div class="after">5 stored</div></div></section>
+<section class="ti"><div class="dot">07</div><h2>Trajectory</h2><p class="lead">The size of the store across the five rounds: it grows to seven, then consolidation and forgetting bring it back to five. The Chinese and English lines lie on top of each other.</p><div class="body"><div class="lbl">The five rounds in sequence</div><svg viewBox="0 0 760 140" class="chart" role="img" aria-label="Five-round call flow"><line x1="86.0" y1="58" x2="182.0" y2="58" class="conn"/><line x1="86.0" y1="58" x2="182.0" y2="58" class="ants" style="animation-delay:0.00s"/><polygon points="182.0,58 174.0,53 174.0,63" class="arw"/><line x1="250.0" y1="58" x2="346.0" y2="58" class="conn"/><line x1="250.0" y1="58" x2="346.0" y2="58" class="ants" style="animation-delay:0.22s"/><polygon points="346.0,58 338.0,53 338.0,63" class="arw"/><line x1="414.0" y1="58" x2="510.0" y2="58" class="conn"/><line x1="414.0" y1="58" x2="510.0" y2="58" class="ants" style="animation-delay:0.44s"/><polygon points="510.0,58 502.0,53 502.0,63" class="arw"/><line x1="578.0" y1="58" x2="674.0" y2="58" class="conn"/><line x1="578.0" y1="58" x2="674.0" y2="58" class="ants" style="animation-delay:0.66s"/><polygon points="674.0,58 666.0,53 666.0,63" class="arw"/><g class="nd" style="animation-delay:0.00s"><circle cx="52.0" cy="58" r="26" class="ring" style="animation-delay:0.00s"/><circle cx="52.0" cy="58" r="24" class="nc"/><text x="52.0" y="64" class="nn" text-anchor="middle">1</text><text x="52.0" y="106" class="nt" text-anchor="middle">Extract</text><text x="52.0" y="122" class="ns" text-anchor="middle">from empty</text></g><g class="nd" style="animation-delay:0.12s"><circle cx="216.0" cy="58" r="26" class="ring" style="animation-delay:0.50s"/><circle cx="216.0" cy="58" r="24" class="nc"/><text x="216.0" y="64" class="nn" text-anchor="middle">2</text><text x="216.0" y="106" class="nt" text-anchor="middle">Replay</text><text x="216.0" y="122" class="ns" text-anchor="middle">nothing new</text></g><g class="nd" style="animation-delay:0.24s"><circle cx="380.0" cy="58" r="26" class="ring" style="animation-delay:1.00s"/><circle cx="380.0" cy="58" r="24" class="nc"/><text x="380.0" y="64" class="nn" text-anchor="middle">3</text><text x="380.0" y="106" class="nt" text-anchor="middle">Refine</text><text x="380.0" y="122" class="ns" text-anchor="middle">four verdicts</text></g><g class="nd" style="animation-delay:0.36s"><circle cx="544.0" cy="58" r="26" class="ring" style="animation-delay:1.50s"/><circle cx="544.0" cy="58" r="24" class="nc"/><text x="544.0" y="64" class="nn" text-anchor="middle">4</text><text x="544.0" y="106" class="nt" text-anchor="middle">Consolidate</text><text x="544.0" y="122" class="ns" text-anchor="middle">seven to six</text></g><g class="nd" style="animation-delay:0.48s"><circle cx="708.0" cy="58" r="26" class="ring" style="animation-delay:2.00s"/><circle cx="708.0" cy="58" r="24" class="nc"/><text x="708.0" y="64" class="nn" text-anchor="middle">5</text><text x="708.0" y="106" class="nt" text-anchor="middle">Forget</text><text x="708.0" y="122" class="ns" text-anchor="middle">six to five</text></g></svg><svg viewBox="0 0 760 246" class="chart" role="img" aria-label="Store size by round"><g><line x1="66" y1="206.0" x2="738" y2="206.0" class="gl"/><text x="56" y="210.0" class="ax" text-anchor="end">0</text><line x1="66" y1="161.0" x2="738" y2="161.0" class="gl"/><text x="56" y="165.0" class="ax" text-anchor="end">2</text><line x1="66" y1="116.0" x2="738" y2="116.0" class="gl"/><text x="56" y="120.0" class="ax" text-anchor="end">4</text><line x1="66" y1="71.0" x2="738" y2="71.0" class="gl"/><text x="56" y="75.0" class="ax" text-anchor="end">6</text><line x1="66" y1="26.0" x2="738" y2="26.0" class="gl"/><text x="56" y="30.0" class="ax" text-anchor="end">8</text><text x="66.0" y="226" class="ax" text-anchor="middle">1</text><text x="234.0" y="226" class="ax" text-anchor="middle">2</text><text x="402.0" y="226" class="ax" text-anchor="middle">3</text><text x="570.0" y="226" class="ax" text-anchor="middle">4</text><text x="738.0" y="226" class="ax" text-anchor="middle">5</text><text x="56" y="18" class="axk" text-anchor="end">memories</text><text x="738" y="242" class="axk" text-anchor="end">round</text></g><path d="M 66.0 116.0 L 234.0 116.0 L 402.0 48.5 L 570.0 71.0 L 738.0 93.5" class="glowline" pathLength="100"/><path d="M 66.0 116.0 L 234.0 116.0 L 402.0 48.5 L 570.0 71.0 L 738.0 93.5" class="line" pathLength="100"/><circle cx="66.0" cy="116.0" r="6.5" class="pt" style="animation-delay:0.90s"/><text x="66.0" y="103.0" class="ptl" text-anchor="middle" style="animation-delay:1.00s">4</text><circle cx="234.0" cy="116.0" r="6.5" class="pt" style="animation-delay:1.04s"/><text x="234.0" y="103.0" class="ptl" text-anchor="middle" style="animation-delay:1.14s">4</text><circle cx="402.0" cy="48.5" r="6.5" class="pt" style="animation-delay:1.18s"/><text x="402.0" y="35.5" class="ptl" text-anchor="middle" style="animation-delay:1.28s">7</text><circle cx="570.0" cy="71.0" r="6.5" class="pt" style="animation-delay:1.32s"/><text x="570.0" y="58.0" class="ptl" text-anchor="middle" style="animation-delay:1.42s">6</text><circle cx="738.0" cy="93.5" r="6.5" class="pt" style="animation-delay:1.46s"/><text x="738.0" y="80.5" class="ptl" text-anchor="middle" style="animation-delay:1.56s">5</text></svg><p class="note">Two independent runs, in two languages, produced the same trajectory of 4 → 4 → 7 → 6 → 5. That is not a designed coincidence — both sides share one set of threshold constants.</p></div></section>
+<section class="ti"><div class="dot">08</div><h2>Failure<span class="tag">exit 1</span></h2><p class="lead">Passing both messages and text is a common calling mistake. Here is what comes back.</p><div class="body"><div class="lbl">stdin</div><pre>{&quot;mode&quot;:&quot;extract&quot;,&quot;messages&quot;:[],&quot;text&quot;:&quot;both supplied&quot;}</pre><div class="lbl">stdout</div><pre>{
+  &quot;ok&quot;: false,
+  &quot;skill&quot;: &quot;memory-extractor&quot;,
+  &quot;version&quot;: &quot;0.2.0&quot;,
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;BAD_INPUT&quot;,
+    &quot;message&quot;: &quot;Provide either &#x27;messages&#x27; or &#x27;text&#x27;, not both.&quot;
+  }
+}</pre><p class="note">Exit code 1, stdout still a parseable JSON object, a machine-readable error code, and no traceback. An agent can decide whether to retry from this without parsing human-readable prose.</p></div></section></div><div class="tail"><h2>Try it</h2><p>The inputs for all five rounds are in the structures above. Unpack the Skill and substitute your own conversation. No keys, no network, and the same input gives the same result.</p><div class="meta"><div><b>5</b>Rounds executed</div><div><b>MIT</b>License</div><div><b>Base Mainnet</b>Chain</div><div><b>Python 3</b>Runtime</div></div><p class="note" style="max-width:660px;margin:26px auto 0">Every input and output on this page is raw output from memory_extractor.py, unedited; long lists of existing memories are folded into a count for display.</p></div></div>
+</body>
+</html>
