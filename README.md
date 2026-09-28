@@ -1,7 +1,7 @@
 # Memory Extractor Skill
 
-A self-contained, offline, **zero-dependency** FinChip Studio Skill for
-developers building agents with long-term memory. It has three modes:
+A self-contained, offline, **zero-dependency** Skill for developers building
+agents with long-term memory. It has three modes:
 
 1. **extract** -- mine durable memory candidates out of a conversation or
    text, score their value, cite an evidence quote, and decide `ADD` /
@@ -21,6 +21,12 @@ All conversation/memory input is supplied **inline** (`messages`/`text` for
 extract, `memories` for consolidate/forget), so the Skill runs completely
 offline: no network, no API keys, no filesystem writes.
 
+It never stores a secret: passwords, API keys/tokens, private keys, SSNs,
+national ID numbers, card and bank account numbers are SKIPped by extract,
+redacted by consolidate and deleted by forget, and the value itself is
+printed as `[REDACTED]`. Only the user's own turns become memories unless you
+opt in to other roles with `memory_roles`.
+
 ## Install
 
 No installation and no `pip` are needed -- the Skill uses only the Python
@@ -33,8 +39,12 @@ Just confirm you have Python 3.9 or newer:
 python3 --version   # expect Python 3.9+
 ```
 
-Then clone the repo and run `memory_extractor.py`. On EC2 (Amazon Linux) the
-system `python3` is sufficient; there is nothing else to provision.
+Then run `memory_extractor.py` from the Skill's directory; there is nothing
+else to provision. To check the install:
+
+```bash
+python3 -m unittest discover -s tests
+```
 
 ## Invocation
 
@@ -51,10 +61,11 @@ echo '{"mode":"forget","memories":[{"text":"Secrets must never be committed.","t
 ### Input shape
 
 ```jsonc
-// extract  (provide messages OR text, never both; existing_memories/now optional)
+// extract  (provide messages OR text, never both; existing_memories/memory_roles/now optional)
 {
   "mode": "extract",
   "now": "2026-03-14T09:00:00Z",
+  "memory_roles": ["user"],
   "existing_memories": [{"id": "m_1", "text": "...", "type": "preference"}],
   "messages": [{"role": "user", "content": "..."}]
 }
@@ -81,7 +92,7 @@ JSON object on stdout and exits `0`:
 {
   "ok": true,
   "skill": "memory-extractor",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "mode": "forget",
   "data": {
     "memories": [
@@ -100,22 +111,27 @@ JSON object on stdout and exits `0`:
       }
     ],
     "summary": {"total": 8, "keep": 3, "compress": 2, "delete": 3, "bytes_reclaimed_estimate": 216},
-    "now": "2026-03-14T09:00:00Z"
+    "now": "2026-03-14T09:00:00Z",
+    "now_source": "input"
   }
 }
 ```
 
 The `extract` and `consolidate` modes follow the same envelope with a
 mode-specific `data` object (`data.candidates`/`data.summary` for extract;
-`data.clusters`/`data.memories_out`/`data.by_type`/`data.summary` for
-consolidate).
+`data.clusters`/`data.memories_out`/`data.by_type`/`data.conflicts`/`data.summary`
+for consolidate). When a new statement repeats a stored one with a different
+number (`100 req/s` -> `200 req/s`), extract returns `UPDATE` with a
+`conflict` object and consolidate lists the pair in `data.conflicts`.
 
 ## Determinism
 
 There is no randomness anywhere, and wall-clock time is never read. The
-reference instant comes from the input field `now`; when it is absent it
-falls back to the fixed constant `2026-01-01T00:00:00Z`. Two runs on the same
-input produce byte-identical output.
+reference instant comes from the input field `now`; when it is absent it is
+the latest `created_at` / `last_used_at` in the input memories, and only when
+there is none the fixed constant `2026-01-01T00:00:00Z`. `data.now_source`
+says which was used. Pass `now` explicitly whenever you know today's date.
+Two runs on the same input produce byte-identical output.
 
 ## Error handling
 
@@ -126,7 +142,7 @@ failure the Skill prints a structured envelope and exits `1`:
 {
   "ok": false,
   "skill": "memory-extractor",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "error": {"code": "UNKNOWN_MODE", "message": "Unknown mode 'nope'. Expected one of: extract, consolidate, forget."}
 }
 ```
@@ -140,7 +156,3 @@ Error codes:
 - `INTERNAL` -- any unexpected failure (still returned as a clean envelope).
 
 Success is `ok:true` + exit `0`; every error is `ok:false` + exit `1`.
-
-## GitHub repo naming suggestion
-
-`finchip-memory-extractor-skill`

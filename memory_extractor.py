@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FinChip Studio Skill: memory-extractor
+memory-extractor
 
 A self-contained, offline, zero-dependency long-term-memory utility for agent
 developers. Accepts a single JSON object on stdin (or as a file argument) and
@@ -22,12 +22,23 @@ documented decay/forget policy.
 All input is supplied INLINE, so the Skill never touches the network and needs
 no API keys. Python standard library only.
 
+Safety
+------
+Credentials and identity numbers (passwords, API keys / tokens, private keys,
+SSNs, national ID numbers, payment card and bank account numbers) are never
+stored: extract SKIPs such spans, forget forces DELETE, consolidate redacts
+them, and the secret value itself is replaced with [REDACTED] everywhere it
+would otherwise be echoed back. In `messages` input only the user's own turns
+become memories; assistant / system / tool turns are SKIPped unless the caller
+opts in with `memory_roles`.
+
 Determinism
 -----------
 There is no randomness anywhere, and wall-clock time is NEVER read. The
-reference instant comes from the input field `now`; when it is absent it falls
-back to the fixed constant DEFAULT_NOW. Two runs on the same input therefore
-produce byte-identical output.
+reference instant comes from the input field `now`; when it is absent it is
+the latest timestamp found in the input memories, and only when there is none
+does it fall back to the fixed constant DEFAULT_NOW. Two runs on the same input
+therefore produce byte-identical output.
 
 Output envelope (deterministic):
   success -> {"ok": true,  "skill": ..., "version": ..., "mode": ..., "data": {...}}
@@ -45,7 +56,7 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 SKILL_NAME = "memory-extractor"
-SKILL_VERSION = "0.2.0"
+SKILL_VERSION = "0.3.0"
 
 VALID_MODES = ("extract", "consolidate", "forget")
 VALID_TYPES = ("fact", "preference", "decision", "constraint", "identity", "todo")
@@ -65,6 +76,9 @@ FREQUENCY_K = 3.0            # forget: use_count saturation constant
 KEEP_THRESHOLD = 0.55        # forget: score >= this -> KEEP
 COMPRESS_THRESHOLD = 0.30    # forget: score in [this, KEEP) -> COMPRESS, below -> DELETE
 TODO_STALE_DAYS = 30         # forget: an untouched todo older than this expires
+EXPLICIT_SALIENCE = 0.50     # extract: "remember that / remind me" lifts salience to at least this
+CONFLICT_THRESHOLD = 0.85    # same statement once numbers are masked, but different numbers -> conflict
+DEFAULT_MEMORY_ROLES = ("user",)  # extract: message roles whose turns may become memories
 
 # Salience rubric weights (must sum to 1.0).
 W_SPECIFICITY = 0.25
@@ -377,6 +391,121 @@ def memory_id(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Sensitive data (never stored, never echoed back)
+# ---------------------------------------------------------------------------
+
+REDACTED = "[REDACTED]"
+
+# Shapes that are a secret no matter what surrounds them.
+SECRET_TOKEN_PATTERNS: Sequence[Tuple[str, str]] = (
+    ("private_key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
+    ("api_key", r"\b(?:sk|pk|rk)-(?:[A-Za-z]+-)?[A-Za-z0-9_-]{16,}"),
+    ("api_key", r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
+    ("api_key", r"\bAKIA[0-9A-Z]{16}\b"),
+    ("api_key", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    ("api_key", r"\bAIza[0-9A-Za-z_-]{35}"),
+    ("api_key", r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    ("ssn", r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
+    ("national_id", r"(?<![\dA-Za-z])\d{6}(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![\dA-Za-z])"),
+    ("iban", r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b"),
+)
+
+# "<credential word> is/:/= <value>" -- the value is what gets redacted.
+CREDENTIAL_ASSIGN_RE = re.compile(
+    r"(?P<label>\b(?:password|passwd|pwd|passcode|passphrase|pin|api[ _-]?key|"
+    r"access[ _-]?key|secret(?:[ _-]?key)?|auth[ _-]?token|access[ _-]?token|token)\b"
+    r"|密码|口令|密钥|支付密码|验证码|令牌)"
+    r"(?P<gap>[^:=：\n。]{0,40}?)"
+    r"(?P<sep>\s*(?:\bis\b|\bwas\b|[:=：]|是|为)\s*)"
+    r"(?P<value>[^\s，。,;；、]+)",
+    re.IGNORECASE,
+)
+
+# Words that follow "password is ..." in ordinary, non-secret sentences
+# ("the password is stored in Vault", "the token is required").
+_NON_SECRET_VALUE_RE = re.compile(r"^(?:[a-z]+(?:ed|ing)|[a-z]{1,3})$")
+
+ACCOUNT_CONTEXT_RE = re.compile(
+    r"card(?: number)?|credit card|debit card|account(?: number)?|routing number|"
+    r"卡号|银行卡|信用卡|储蓄卡|账号|账户",
+    re.IGNORECASE,
+)
+DIGIT_RUN_RE = re.compile(r"(?<![\d.])\d(?:[ -]?\d){11,18}(?!\d)(?!\.\d)")
+
+
+def _luhn_ok(digits: str) -> bool:
+    total = 0
+    for index, ch in enumerate(reversed(digits)):
+        value = int(ch)
+        if index % 2 == 1:
+            value *= 2
+            if value > 9:
+                value -= 9
+        total += value
+    return total % 10 == 0
+
+
+def redact_sensitive(text: str) -> Tuple[str, List[str]]:
+    """Replace every secret / identity number in `text` with [REDACTED].
+
+    Returns the redacted text and the sorted list of what was found (empty
+    when the text is clean). Detection is deliberately shape-based and
+    deterministic; it errs towards redacting.
+    """
+    kinds: Set[str] = set()
+    working = text
+    for kind, pattern in SECRET_TOKEN_PATTERNS:
+        working, count = re.subn(pattern, REDACTED, working)
+        if count:
+            kinds.add(kind)
+
+    def _assign(match: "re.Match[str]") -> str:
+        value = match.group("value").rstrip(".!?")
+        if value == REDACTED or not value:
+            return match.group(0)
+        if value.isalpha() and value.islower() and (
+            value in STOPWORDS or _NON_SECRET_VALUE_RE.match(value)
+        ):
+            return match.group(0)
+        if not re.search(r"[A-Za-z0-9]", value):
+            # "密码是必须定期更换的" describes a policy; a real secret is ASCII.
+            return match.group(0)
+        if value.isdigit() and len(value) < 4:
+            # "the PIN is 4 digits" states a length, not a PIN.
+            return match.group(0)
+        gap = match.group("gap")
+        if gap.strip() and not re.match(r"\s+(?:for|of|to|on|at|in)\b", gap, re.IGNORECASE):
+            # "password for the prod database is X" names a credential;
+            # "secret sauce is good docs" does not.
+            return match.group(0)
+        kinds.add("credential")
+        tail = match.group("value")[len(value):]
+        return match.group("label") + match.group("gap") + match.group("sep") + REDACTED + tail
+
+    working = CREDENTIAL_ASSIGN_RE.sub(_assign, working)
+
+    has_account_context = bool(ACCOUNT_CONTEXT_RE.search(working))
+
+    def _digits(match: "re.Match[str]") -> str:
+        digits = re.sub(r"\D", "", match.group(0))
+        separated = digits != match.group(0)
+        looks_like_date = bool(re.match(r"(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])", digits))
+        looks_like_card = (
+            (len(digits) in (15, 16) or (separated and 13 <= len(digits) <= 19))
+            and digits[0] in "23456"
+            and not looks_like_date
+            and _luhn_ok(digits)
+        )
+        if looks_like_card or has_account_context:
+            kinds.add("card_or_account_number")
+            return REDACTED
+        return match.group(0)
+
+    working = DIGIT_RUN_RE.sub(_digits, working)
+    return working, sorted(kinds)
+
+
+# ---------------------------------------------------------------------------
 # Date handling (deterministic, `now` never comes from the wall clock)
 # ---------------------------------------------------------------------------
 
@@ -402,12 +531,36 @@ def parse_iso(value: Any, field: str) -> datetime.datetime:
     return parsed
 
 
-def resolve_now(obj: Dict[str, Any]) -> Tuple[datetime.datetime, str]:
-    """Reference instant: `now` from the input, else the fixed DEFAULT_NOW."""
+def resolve_now(obj: Dict[str, Any]) -> Tuple[datetime.datetime, str, str]:
+    """Reference instant and where it came from.
+
+    1. `now` from the input                                  -> "input"
+    2. else the latest created_at / last_used_at in `memories` -> "latest_timestamp"
+    3. else the fixed DEFAULT_NOW                              -> "default"
+
+    Step 2 keeps a store whose timestamps are all later than DEFAULT_NOW from
+    being scored as brand new, without ever reading the wall clock.
+    """
     raw = obj.get("now")
-    if raw is None:
-        return parse_iso(DEFAULT_NOW, "now"), DEFAULT_NOW
-    return parse_iso(raw, "now"), str(raw)
+    if raw is not None:
+        return parse_iso(raw, "now"), str(raw), "input"
+    latest: Optional[datetime.datetime] = None
+    latest_raw = ""
+    memories = obj.get("memories")
+    if isinstance(memories, list):
+        for index, item in enumerate(memories):
+            if not isinstance(item, dict):
+                continue
+            for field in ("created_at", "last_used_at"):
+                value = item.get(field)
+                if not value:
+                    continue
+                parsed = parse_iso(value, f"memories[{index}].{field}")
+                if latest is None or parsed > latest:
+                    latest, latest_raw = parsed, str(value)
+    if latest is not None:
+        return latest, latest_raw, "latest_timestamp"
+    return parse_iso(DEFAULT_NOW, "now"), DEFAULT_NOW, "default"
 
 
 def days_between(later: datetime.datetime, earlier: datetime.datetime) -> float:
@@ -441,12 +594,34 @@ TRANSIENT_RE = re.compile(
 TEMPORAL_HEDGE_RE = re.compile(
     r"\b(?:today|tonight|tomorrow|yesterday|right now|currently|for now|"
     r"temporarily|at the moment|this (?:week|sprint|morning|afternoon)|"
-    r"for the time being)\b",
+    r"for the time being)\b"
+    r"|(?:今天|今晚|明天|昨天|现在|目前|暂时|这周|本周|这个月|本月|今早|昨晚|眼下)",
     re.IGNORECASE,
 )
 
-FIRST_PERSON_RE = re.compile(r"\b(?:i|i'?m|i'?ve|i'?ll|i'?d|me|my|mine|we|we'?re|we'?ve|we'?ll|our|us|the team)\b", re.IGNORECASE)
-SECOND_PERSON_RE = re.compile(r"\b(?:you|you'?re|your|yours)\b", re.IGNORECASE)
+# A one-off event ("today I had noodles") is a diary line, not a memory.
+EPISODIC_RE = re.compile(
+    r"\b(?:today|tonight|yesterday|this morning|this afternoon|this evening|"
+    r"last night|just now)\b"
+    r"|(?:今天|今晚|昨天|今早|昨晚|刚才|刚刚|中午)",
+    re.IGNORECASE,
+)
+
+# The user explicitly asks for something to be remembered. Honoured even when
+# the rubric alone would score the span under the floor.
+EXPLICIT_REQUEST_RE = re.compile(
+    r"\b(?:remember (?:that|to)|please remember|remind me|don'?t forget|"
+    r"do not forget|note that|keep in mind|make a note)\b"
+    r"|(?:记住|记得|提醒我|别忘了|不要忘了|帮我记)",
+    re.IGNORECASE,
+)
+
+FIRST_PERSON_RE = re.compile(
+    r"\b(?:i|i'?m|i'?ve|i'?ll|i'?d|me|my|mine|we|we'?re|we'?ve|we'?ll|our|us|the team)\b"
+    r"|(?:我|咱们|本人|团队)",
+    re.IGNORECASE,
+)
+SECOND_PERSON_RE = re.compile(r"\b(?:you|you'?re|your|yours)\b|(?:你|您)", re.IGNORECASE)
 
 REUSE_CUE_RE = re.compile(
     r"\b(?:use|uses|using|prefer|prefers|always|never|standard|convention|"
@@ -454,7 +629,9 @@ REUSE_CUE_RE = re.compile(
     r"format|formatting|lint|linter|style|review|database|db|api|timezone|"
     r"naming|indent|framework|library|tool|tooling|workflow|policy|rule|must|"
     r"requirement|stack|endpoint|migration|schema|runbook|pipeline|ci|cd|"
-    r"secret|secrets|auth|version)\b",
+    r"secret|secrets|auth|version)\b"
+    r"|(?:使用|用|偏好|总是|从不|规范|约定|配置|部署|测试|分支|提交|格式|审查|"
+    r"数据库|接口|时区|命名|缩进|框架|工具|流程|规则|必须|要求|技术栈|迁移|版本|权限)",
     re.IGNORECASE,
 )
 
@@ -490,14 +667,15 @@ TYPE_RULES: Sequence[Tuple[str, str]] = (
         r"no more than|at most|at least|hard requirement|compliance|policy "
         r"(?:is|requires))\b"
         r"|^never\b"
-        r"|(?:绝对不能|不得|不允许|禁止|必须|一定要|不可以|不能提交|只能|要求必须)",
+        r"|(?:绝对不能|不得|不允许|禁止|必须|一定要|不可以|不能提交|只能|要求必须|"
+        r"不要|切勿|严禁|千万别|千万不要|永远不要|绝不|别把|不准)",
     ),
     (
         "preference",
         r"\b(?:i prefer|we prefer|prefers?|preferred|i like|we like|i hate|"
         r"i don'?t like|i'?d rather|i would rather|favou?rite|"
         r"i always|we always|i never|we never|always (?:use|run)|by default)\b"
-        r"|(?:偏好|更喜欢|习惯于|一向用|总是用|更倾向|喜欢用|不太喜欢)",
+        r"|(?:偏好|更喜欢|习惯于|一向用|总是用|更倾向|喜欢|讨厌|偏爱|爱用)",
     ),
     (
         "identity",
@@ -505,15 +683,16 @@ TYPE_RULES: Sequence[Tuple[str, str]] = (
         r"i own|i'?m responsible for|i am responsible for|i lead|i maintain|i handle|"
         r"(?:our|my) team (?:is|owns|handles|runs|maintains|works on)|"
         r"i'?m based in|i am based in|my role|my timezone|"
-        r"timezone is|i'?m on the|i report to)\b"
-        r"|(?:我是|我们团队是|我在.{0,6}工作|我负责|我的职位|所在时区)",
+        r"timezone is|i'?m on the|i report to|i live in|i'?m from|i am from|"
+        r"allergic to)\b"
+        r"|(?:我是|我们团队是|我在.{0,6}工作|我负责|我的职位|所在时区|我住在|我来自|过敏)",
     ),
     (
         "todo",
         r"\b(?:todo|to-?do|i need to|we need to|i should|we should|next step|"
         r"action item|remind me|follow ?up|i'?ll |we'?ll |ticket|backlog|"
         r"before (?:friday|monday|the release|the demo))\b"
-        r"|(?:待办|需要做|下步|接下来要|记得|待完成|TODO|得先|抽空|尽快)"
+        r"|(?:待办|需要做|下步|接下来要|记得|提醒我|别忘了|待完成|TODO|得先|抽空|尽快)"
         r"|(?:[^，。]{0,10}(?:之前|以前|前)要)",
     ),
 )
@@ -560,7 +739,11 @@ def ephemeral_reason(text: str) -> Optional[str]:
         return "ephemeral: transient state, not durable"
     if stripped.endswith(("?", "\uff1f")):
         return "ephemeral: a question, not an assertion to remember"
-    if len(re.findall(r"[A-Za-z0-9']+", stripped)) + len(CJK_RE.findall(stripped)) // 2 < 4:
+    # A Han character carries roughly as much as an English word, so a short
+    # Chinese statement ("我对花生过敏") is weighed like its English twin
+    # ("I am allergic to peanuts") instead of being dropped as a fragment.
+    weight = len(re.findall(r"[A-Za-z0-9']+", stripped)) + 0.8 * len(CJK_RE.findall(stripped))
+    if weight < 3:
         return "ephemeral: too short to be a durable memory"
     return None
 
@@ -688,18 +871,76 @@ def best_match(text: str, pool: Sequence[Dict[str, Any]]) -> Tuple[Optional[Dict
     return best, best_score
 
 
+NUMBER_RE = re.compile(r"\d+(?:[.,:]\d+)*")
+
+
+def numeric_facts(text: str) -> Set[str]:
+    return {m.group(0) for m in NUMBER_RE.finditer(text)}
+
+
+def conflict_between(a: str, b: str) -> Optional[List[str]]:
+    """Differing numbers if `a` and `b` state the same thing with other values.
+
+    "The staging limit is 100 req/s" vs "... 200 req/s" are near-identical to
+    the similarity metric, which would otherwise SKIP the newer value as a
+    duplicate (extract) or leave two contradicting memories side by side
+    without a word (consolidate). Masking the numbers and comparing again
+    tells "same statement, different value" apart from "different statement".
+    """
+    na, nb = numeric_facts(a), numeric_facts(b)
+    if not na or not nb or na == nb:
+        return None
+    if similarity(NUMBER_RE.sub("0", a), NUMBER_RE.sub("0", b)) < CONFLICT_THRESHOLD:
+        return None
+    return sorted(na ^ nb)
+
+
+def find_conflict(text: str, type_name: str, pool: Sequence[Dict[str, Any]]) -> Optional[Tuple[Dict[str, Any], List[str]]]:
+    for item in pool:
+        if item["type"] != type_name:
+            continue
+        differing = conflict_between(text, item["text"])
+        if differing:
+            return item, differing
+    return None
+
+
+def resolve_memory_roles(obj: Dict[str, Any]) -> Tuple[str, ...]:
+    raw = obj.get("memory_roles")
+    if raw is None:
+        return DEFAULT_MEMORY_ROLES
+    if not isinstance(raw, list) or not raw or not all(isinstance(r, str) and r.strip() for r in raw):
+        raise MemoryError_("BAD_INPUT", "'memory_roles' must be a non-empty array of role names.")
+    return tuple(r.strip().lower() for r in raw)
+
+
+def skip_record(quote: str, evidence: Dict[str, Any], reason: str) -> Dict[str, Any]:
+    return {
+        "id": memory_id(quote),
+        "text": collapse_ws(quote),
+        "type": "fact",
+        "salience": 0.0,
+        "salience_breakdown": {},
+        "evidence": evidence,
+        "operation": "SKIP",
+        "reason": reason,
+    }
+
+
 def mode_extract(obj: Dict[str, Any]) -> Dict[str, Any]:
-    now_dt, now_raw = resolve_now(obj)
+    now_dt, now_raw, now_source = resolve_now(obj)
     existing = normalize_existing(obj)
     spans = collect_spans(obj)
+    memory_roles = resolve_memory_roles(obj)
 
     candidates: List[Dict[str, Any]] = []
-    accepted: List[Dict[str, Any]] = []  # existing + newly ADDed, for dedupe
 
     pool: List[Dict[str, Any]] = list(existing)
 
     for span in spans:
-        quote = span["quote"]
+        # Redact first: nothing below -- not even a SKIP record -- may echo a
+        # secret back to the caller.
+        quote, sensitive = redact_sensitive(span["quote"])
         evidence: Dict[str, Any] = {}
         if span["message_index"] is not None:
             evidence["message_index"] = span["message_index"]
@@ -707,29 +948,59 @@ def mode_extract(obj: Dict[str, Any]) -> Dict[str, Any]:
             evidence["role"] = span["role"]
         evidence["quote"] = quote if len(quote) <= 240 else quote[:237] + "..."
 
+        role = (span["role"] or "").lower()
+        if span["role"] is not None and role not in memory_roles:
+            candidates.append(skip_record(
+                quote, evidence,
+                f"not a memory source: '{role}' turn (memory_roles = {', '.join(memory_roles)})",
+            ))
+            continue
+
+        if sensitive:
+            candidates.append(skip_record(
+                quote, evidence,
+                f"sensitive: {', '.join(sensitive)} -- secrets and identity numbers are never stored",
+            ))
+            continue
+
         skip_reason = ephemeral_reason(quote)
         if skip_reason:
-            candidates.append({
-                "id": memory_id(quote),
-                "text": collapse_ws(quote),
-                "type": "fact",
-                "salience": 0.0,
-                "salience_breakdown": {},
-                "evidence": evidence,
-                "operation": "SKIP",
-                "reason": skip_reason,
-            })
+            candidates.append(skip_record(quote, evidence, skip_reason))
             continue
 
         type_name = classify_type(quote)
+        explicit = bool(EXPLICIT_REQUEST_RE.search(quote))
+        if (
+            type_name == "fact"
+            and not explicit
+            and EPISODIC_RE.search(quote)
+            and not REUSE_CUE_RE.search(quote)
+        ):
+            candidates.append(skip_record(
+                quote, evidence, "ephemeral: a one-off event, not a durable fact",
+            ))
+            continue
+
         text = canonical_statement(quote)
         scores = score_salience(quote, type_name)
         salience = scores.pop("salience")
+        if explicit and salience < EXPLICIT_SALIENCE:
+            salience = EXPLICIT_SALIENCE
+            scores["explicit_request"] = True
         candidate_id = memory_id(text)
 
         match, score = best_match(text, pool)
+        conflict = find_conflict(text, type_name, pool)
 
-        if score >= DUPLICATE_THRESHOLD and match is not None:
+        if conflict is not None:
+            other, differing = conflict
+            operation, target, reason = (
+                "UPDATE",
+                other["id"],
+                f"conflicts with {other['id']}: same statement, different value(s) "
+                f"{', '.join(differing)} -- newer statement supersedes, review the change",
+            )
+        elif score >= DUPLICATE_THRESHOLD and match is not None:
             operation, target, reason = (
                 "SKIP",
                 match["id"],
@@ -768,6 +1039,8 @@ def mode_extract(obj: Dict[str, Any]) -> Dict[str, Any]:
                 None,
                 f"new durable {type_name} (best existing similarity {score:.2f} < {MERGE_THRESHOLD})",
             )
+        if explicit and operation != "SKIP":
+            reason += "; explicitly asked to remember"
 
         record: Dict[str, Any] = {
             "id": candidate_id,
@@ -782,11 +1055,12 @@ def mode_extract(obj: Dict[str, Any]) -> Dict[str, Any]:
         }
         if target is not None:
             record["target_id"] = target
+        if conflict is not None:
+            record["conflict"] = {"with": conflict[0]["id"], "differing_values": conflict[1]}
         candidates.append(record)
 
         if operation in ("ADD", "UPDATE", "MERGE"):
             pool.append({"id": candidate_id, "text": text, "type": type_name})
-            accepted.append(record)
 
     summary = {
         "candidates": len(candidates),
@@ -794,11 +1068,14 @@ def mode_extract(obj: Dict[str, Any]) -> Dict[str, Any]:
         "updated": sum(1 for c in candidates if c["operation"] == "UPDATE"),
         "merged": sum(1 for c in candidates if c["operation"] == "MERGE"),
         "skipped": sum(1 for c in candidates if c["operation"] == "SKIP"),
+        "conflicts": sum(1 for c in candidates if "conflict" in c),
+        "sensitive_blocked": sum(1 for c in candidates if c["reason"].startswith("sensitive:")),
     }
     return {
         "candidates": candidates,
         "summary": summary,
         "now": now_raw,
+        "now_source": now_source,
         "existing_count": len(existing),
     }
 
@@ -844,6 +1121,11 @@ def richness(text: str) -> Tuple[int, int, int]:
 
 def mode_consolidate(obj: Dict[str, Any]) -> Dict[str, Any]:
     memories = normalize_memories(obj)
+    for memory in memories:
+        redacted, sensitive = redact_sensitive(memory["text"])
+        if sensitive:
+            memory["text"] = redacted
+            memory["_sensitive"] = sensitive
 
     # Greedy single-link clustering within each type, in input order. A member
     # joins a cluster only if the resulting canonical text still carries every
@@ -853,6 +1135,8 @@ def mode_consolidate(obj: Dict[str, Any]) -> Dict[str, Any]:
     for memory in memories:
         placed = False
         for cluster in clusters:
+            if memory.get("_sensitive") or cluster["members"][0].get("_sensitive"):
+                continue
             if cluster["type"] != memory["type"]:
                 continue
             if similarity(memory["text"], cluster["source_text"]) < CLUSTER_THRESHOLD:
@@ -909,7 +1193,29 @@ def mode_consolidate(obj: Dict[str, Any]) -> Dict[str, Any]:
         }
         if saliences:
             record["salience"] = round(max(float(s) for s in saliences), 3)
+        sensitive = sorted({k for m in members for k in m.get("_sensitive", [])})
+        if sensitive:
+            record["flags"] = [f"sensitive:{k}" for k in sensitive]
+            cluster_out[-1]["flags"] = record["flags"]
         memories_out.append(record)
+
+    # Two memories that say the same thing with different numbers are a
+    # contradiction, not two facts; the hard-fact guard rightly keeps them
+    # apart, and this makes sure the caller is told to resolve them.
+    conflicts: List[Dict[str, Any]] = []
+    for i, left in enumerate(memories_out):
+        for right in memories_out[i + 1:]:
+            if left["type"] != right["type"]:
+                continue
+            differing = conflict_between(left["text"], right["text"])
+            if differing:
+                conflicts.append({
+                    "memory_ids": [left["id"], right["id"]],
+                    "differing_values": differing,
+                    "reason": "same statement, different value(s) -- keep one after review",
+                })
+                left.setdefault("conflicts_with", []).append(right["id"])
+                right.setdefault("conflicts_with", []).append(left["id"])
 
     # Stable presentation grouping: type order is the canonical VALID_TYPES
     # order, and within a type the original input order is preserved.
@@ -927,6 +1233,7 @@ def mode_consolidate(obj: Dict[str, Any]) -> Dict[str, Any]:
         "clusters": cluster_out,
         "memories_out": memories_out,
         "by_type": by_type,
+        "conflicts": conflicts,
         "summary": {
             "in": len(memories),
             "out": len(memories_out),
@@ -934,6 +1241,8 @@ def mode_consolidate(obj: Dict[str, Any]) -> Dict[str, Any]:
             "chars_out": total_out_chars,
             "chars_saved": total_in_chars - total_out_chars,
             "compression_ratio": ratio,
+            "conflicts": len(conflicts),
+            "sensitive_redacted": sum(1 for m in memories if m.get("_sensitive")),
         },
     }
 
@@ -954,8 +1263,8 @@ STICKY_FLOORS = {
 
 
 def mode_forget(obj: Dict[str, Any]) -> Dict[str, Any]:
-    now_dt, now_raw = resolve_now(obj)
     memories = normalize_memories(obj)
+    now_dt, now_raw, now_source = resolve_now(obj)
 
     results: List[Dict[str, Any]] = []
     bytes_reclaimed = 0
@@ -989,10 +1298,13 @@ def mode_forget(obj: Dict[str, Any]) -> Dict[str, Any]:
             reasons.append("recency=1.000 (no created_at/last_used_at, treated as fresh)")
             recency = 1.0
         else:
-            age_days = max(0.0, days_between(now_dt, reference))
+            raw_age = days_between(now_dt, reference)
+            age_days = max(0.0, raw_age)
             recency = RECENCY_HALF_LIFE_DAYS / (RECENCY_HALF_LIFE_DAYS + age_days)
             source = "last_used_at" if used_dt else "created_at"
             reasons.append(f"recency={recency:.3f} ({age_days:.0f}d since {source}, half-life {RECENCY_HALF_LIFE_DAYS}d)")
+            if raw_age < 0:
+                reasons.append(f"{source} is {-raw_age:.0f}d after now={now_raw}; age treated as 0 -- check `now`")
 
         use_count = memory.get("use_count", 0)
         if not isinstance(use_count, int) or isinstance(use_count, bool) or use_count < 0:
@@ -1011,6 +1323,13 @@ def mode_forget(obj: Dict[str, Any]) -> Dict[str, Any]:
             score = floor
 
         forced: Optional[str] = None
+
+        _, sensitive = redact_sensitive(text)
+        if sensitive:
+            forced = "DELETE"
+            reasons.append(
+                f"sensitive: {', '.join(sensitive)} -- a stored secret or identity number is always deleted"
+            )
 
         if type_name == "todo" and age_days > TODO_STALE_DAYS:
             forced = "DELETE"
@@ -1073,7 +1392,7 @@ def mode_forget(obj: Dict[str, Any]) -> Dict[str, Any]:
         "delete": sum(1 for r in results if r["action"] == "DELETE"),
         "bytes_reclaimed_estimate": bytes_reclaimed,
     }
-    return {"memories": results, "summary": summary, "now": now_raw}
+    return {"memories": results, "summary": summary, "now": now_raw, "now_source": now_source}
 
 
 # ---------------------------------------------------------------------------
@@ -1138,7 +1457,7 @@ def emit_error(code: str, message: str) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="memory_extractor.py",
-        description="FinChip Studio memory-extractor: extract / consolidate / forget long-term agent memories.",
+        description="memory-extractor: extract / consolidate / forget long-term agent memories.",
     )
     parser.add_argument(
         "input",

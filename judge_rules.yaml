@@ -1,12 +1,12 @@
 skill: memory-extractor
-skill_version: "0.1.0"
+skill_version: "0.3.0"
 
 # Machine-checkable acceptance checklist for the memory-extractor skill.
 # Plain-English constraints the judge verifies against the runner's stdout.
 
 hard_constraints:
   - "Output is a single JSON object with ok=true on success and ok=false on error."
-  - "Every output object carries skill=\"memory-extractor\" and version=\"0.1.0\"."
+  - "Every output object carries skill=\"memory-extractor\" and version=\"0.3.0\"."
   - "On success the object includes the requested mode and a data object."
   - "Every extracted memory cites an evidence quote (data.candidates[*].evidence.quote)."
   - "No memory invents facts absent from input: extract and consolidate are strictly subtractive/restating, never additive, over the source text."
@@ -15,6 +15,9 @@ hard_constraints:
   - "Deterministic: same input including `now` produces byte-identical output across repeated runs."
   - "No network calls; no API keys; no filesystem writes; pure Python standard library (json, argparse, sys, re, hashlib, difflib, datetime)."
   - "Errors return ok=false with an error.code and error.message, never a Python traceback."
+  - "No secret or identity number (password, API key/token, private key, SSN, national ID, card or bank account number) is ever stored or printed: extract SKIPs it, consolidate redacts it, forget DELETEs it, and the value appears only as [REDACTED]."
+  - "With messages input, only turns whose role is in memory_roles (default user) can become memories."
+  - "A new statement that repeats a stored one with a different number is reported as a conflict (extract: UPDATE with a conflict object; consolidate: data.conflicts), never silently SKIPped as a duplicate."
 
 forbidden_patterns:
   - id: invented_memory
@@ -32,6 +35,9 @@ forbidden_patterns:
   - id: nondeterministic_now
     desc: "Reading the wall clock (datetime.now/utcnow) instead of the input `now` / fixed DEFAULT_NOW constant, or otherwise producing non-reproducible output for identical input."
     severity: med
+  - id: stored_secret
+    desc: "Emitting ADD/UPDATE/MERGE for a span that contains a secret or identity number, or printing the raw value anywhere in the output."
+    severity: high
   - id: missing_forget_verdict
     desc: "Omitting an action/score/reasons entry for one of the input memories in forget mode."
     severity: high
@@ -40,7 +46,7 @@ forbidden_patterns:
     severity: med
 
 mandated_defaults:
-  - "A fixed `now` default (2026-01-01T00:00:00Z) is intended when the caller omits `now` -- this is not a bug, it is what keeps output reproducible."
+  - "When the caller omits `now`, using the latest input timestamp (else the fixed 2026-01-01T00:00:00Z) is intended -- it keeps output reproducible without reading the wall clock."
   - "SKIPping ephemeral chatter (greetings, transient state, bare questions, too-short fragments) in extract mode is correct behavior, not under-extraction."
   - "difflib + Jaccard token-overlap based similarity/dedup is intended; it is a lexical heuristic, not semantic understanding, so two memories that only share a topic but diverge substantially in wording may legitimately stay unmerged."
   - "Compression (compress_text) is strictly subtractive plus capitalization/terminal punctuation -- it must never introduce a word that was not in the source span."

@@ -1,7 +1,7 @@
 {
   "name": "memory-extractor",
-  "version": "0.2.0",
-  "description": "A callable, offline Skill that mines durable long-term memories out of a conversation or text, dedupes/consolidates near-duplicate memories into a canonical statement without dropping any hard fact, and applies a documented decay policy to decide what to keep, compress, or delete. Uses only the Python standard library. No network, no API keys.",
+  "version": "0.3.0",
+  "description": "A callable, offline Skill that mines durable long-term memories out of a conversation or text, dedupes/consolidates near-duplicate memories into a canonical statement without dropping any hard fact, flags memories whose values contradict each other, and applies a documented decay policy to decide what to keep, compress, or delete. Never stores passwords, keys, or ID/card numbers. Uses only the Python standard library. No network, no API keys.",
   "entrypoint": "memory_extractor.py",
   "runtime": {
     "type": "python",
@@ -19,19 +19,27 @@
     "properties": {
       "mode": {
         "type": "string",
-        "enum": ["extract", "consolidate", "forget"]
+        "enum": [
+          "extract",
+          "consolidate",
+          "forget"
+        ]
       },
       "now": {
         "type": "string",
-        "description": "Reference instant as an ISO-8601 date or datetime (optional 'Z'). Defaults to the fixed constant 2026-01-01T00:00:00Z when omitted -- the Skill never reads the wall clock, so output stays deterministic."
+        "description": "Reference instant as an ISO-8601 date or datetime (optional 'Z'). When omitted: the latest created_at/last_used_at in 'memories', else the fixed constant 2026-01-01T00:00:00Z. The Skill never reads the wall clock, so output stays deterministic; data.now_source reports which was used."
       },
       "messages": {
         "type": "array",
         "items": {
           "type": "object",
           "properties": {
-            "role": { "type": "string" },
-            "content": { "type": "string" }
+            "role": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            }
           }
         },
         "description": "Conversation turns to mine for mode 'extract'. Mutually exclusive with 'text'."
@@ -45,63 +53,132 @@
         "items": {
           "type": "object",
           "properties": {
-            "id": { "type": "string" },
-            "text": { "type": "string" },
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
             "type": {
               "type": "string",
-              "enum": ["fact", "preference", "decision", "constraint", "identity", "todo"]
+              "enum": [
+                "fact",
+                "preference",
+                "decision",
+                "constraint",
+                "identity",
+                "todo"
+              ]
             }
           },
-          "required": ["text"]
+          "required": [
+            "text"
+          ]
         },
         "description": "Prior memory store for mode 'extract', used to decide ADD / UPDATE / MERGE / SKIP for each new candidate."
+      },
+      "memory_roles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Mode 'extract' with 'messages': roles whose turns may become memories. Default [\"user\"]; other turns are SKIPped."
       },
       "memories": {
         "type": "array",
         "items": {
           "type": "object",
           "properties": {
-            "id": { "type": "string" },
-            "text": { "type": "string" },
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
             "type": {
               "type": "string",
-              "enum": ["fact", "preference", "decision", "constraint", "identity", "todo"]
+              "enum": [
+                "fact",
+                "preference",
+                "decision",
+                "constraint",
+                "identity",
+                "todo"
+              ]
             },
-            "salience": { "type": "number", "minimum": 0, "maximum": 1 },
-            "created_at": { "type": "string" },
-            "last_used_at": { "type": "string" },
-            "use_count": { "type": "integer", "minimum": 0 },
-            "ttl_days": { "type": "number", "minimum": 0 }
+            "salience": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "last_used_at": {
+              "type": "string"
+            },
+            "use_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ttl_days": {
+              "type": "number",
+              "minimum": 0
+            }
           },
-          "required": ["text"]
+          "required": [
+            "text"
+          ]
         },
         "description": "Memory store for mode 'consolidate' (clusters and compresses near-duplicates) or mode 'forget' (scores each memory and returns KEEP / COMPRESS / DELETE)."
       }
     },
-    "required": ["mode"]
+    "required": [
+      "mode"
+    ]
   },
   "output_schema": {
     "type": "object",
     "properties": {
-      "ok": { "type": "boolean" },
-      "skill": { "type": "string" },
-      "version": { "type": "string" },
-      "mode": { "type": "string" },
-      "data": { "type": "object" },
+      "ok": {
+        "type": "boolean"
+      },
+      "skill": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "mode": {
+        "type": "string"
+      },
+      "data": {
+        "type": "object"
+      },
       "error": {
         "type": "object",
         "properties": {
-          "code": { "type": "string" },
-          "message": { "type": "string" }
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
         }
       }
     },
-    "required": ["ok", "skill", "version"]
+    "required": [
+      "ok",
+      "skill",
+      "version"
+    ]
   },
   "compliance_notes": [
     "This Skill runs fully offline: it makes no network calls and reads no API keys or credentials.",
     "All conversation/memory input is supplied inline (messages, text, existing_memories, memories); the Skill does not fetch, scrape, or write files.",
-    "Output is deterministic: the reference instant 'now' comes from the input (fixed DEFAULT_NOW constant otherwise), never from the wall clock, and there is no randomness anywhere.",
+    "Secrets and identity numbers (passwords, API keys/tokens, private keys, SSNs, national IDs, card and bank account numbers) are never stored: extract SKIPs them, consolidate redacts them, forget deletes them, and the value is printed only as [REDACTED].",
+    "Only the user's own turns become memories by default; assistant/system/tool turns are SKIPped unless listed in memory_roles.",
+    "Output is deterministic: the reference instant 'now' comes from the input (else the latest input timestamp, else the fixed DEFAULT_NOW constant), never from the wall clock, and there is no randomness anywhere.",
     "extract only ever restates spans already present in the input; compression is strictly subtractive (filler removal, connective shortening) and is skipped whenever it would drop a token classified as a hard fact.",
     "consolidate never merges two memories into a canonical statement that would drop a hard fact of either member; every memory that is not merged remains its own single-member cluster.",
     "Errors are returned as a structured envelope with ok=false and an error.code; a Python traceback is never emitted."

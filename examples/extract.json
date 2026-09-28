@@ -4,7 +4,7 @@
   "existing_memories": [
     {"id": "m_seed0001", "text": "I prefer TypeScript over JavaScript for new services.", "type": "preference"},
     {"id": "m_seed0002", "text": "I always run Prettier before committing.", "type": "preference"},
-    {"id": "m_seed0003", "text": "The team runs CI on GitHub Actions.", "type": "fact"}
+    {"id": "m_seed0003", "text": "The team runs CI on Jenkins.", "type": "fact"}
   ],
   "messages": [
     {"role": "user", "content": "Hey! Good morning."},
